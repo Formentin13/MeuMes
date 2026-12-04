@@ -1,5 +1,16 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.11.0
+- O cartão "Instalar no celular" agora é "Instalar no celular / computador": o botão Instalar também aparece no Chrome e
+  no Edge do computador, e as instruções passam a incluir o computador.
+- Texto do convite de instalação e do botão ajustados ("Instalar").
+v1.10.0
+- Aviso de nova versão: ao abrir o app (e a cada 30 minutos, ou ao voltar para ele), confere se há versão mais nova
+  publicada e mostra a faixa "Nova versão disponível" com os botões "Atualizar" e "Depois".
+  "Atualizar" limpa o cache do app e recarrega com a versão nova; "Depois" esconde o aviso nesta sessão.
+- O service worker agora revalida os arquivos a cada abertura (cache: no-cache), então a versão publicada chega sem
+  esperar o cache do GitHub.
+- O aviso só funciona no app publicado (https); abrindo o index.html direto do arquivo ele não aparece.
 v1.9.2
 - Ajustes > "Diagnóstico de instalação": botão "Verificar instalação" mostra, com ✓ e ✕, se o endereço é https,
   se o manifesto e os ícones 192/512 carregam, se o service worker está ativo e se o Chrome liberou a instalação.
@@ -77,6 +88,7 @@ v1.1.0
 
 v1.0.0
 - Versão inicial.
+
 
 
 
