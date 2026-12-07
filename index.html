@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.12.1";
+const VERSION = "1.12.2";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -805,20 +805,14 @@ function SaldoCard({ state, monthKey, month, totals, onOpenWallet }) {
         h("div", { style: { fontSize: 13, color: COLORS.textSec, marginTop: 10 } },
             "Se receber o que falta e pagar o que falta, o saldo previsto é ", h("strong", { style: { color: previsto < 0 ? COLORS.alerta : COLORS.text } }, fmt(previsto)), ". ",
             "Só conta o que está marcado como recebido/pago."),
-        complete && rows.length > 0 && h("div", { style: { marginTop: 12, overflowX: "auto" } },
-            h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5, minWidth: 430 } },
-                h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, ["Conta", "Veio", "Entradas", "Saídas", "Transf.", "Saldo"].map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
-                h("tbody", null, rows.map((id) => {
-                    const a = state.accounts.find((x) => x.id === id);
-                    const tr = at.tin[id] - at.tout[id];
-                    return h("tr", { key: id || "none", style: { borderTop: `1px solid ${COLORS.borda}` } },
-                        h("td", { style: { padding: "7px 6px", fontWeight: 600 } }, a ? a.name : "Sem conta definida"),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: at.open[id] })),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.verdeEscuro } }, fmt(at.inflow[id])),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.terracotaDark } }, fmt(at.outflow[id])),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.textSec } }, (tr > 0 ? "+" : "") + fmt(tr)),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: at.close[id], strong: true })));
-                })))),
+        complete && rows.length > 0 && h("div", { style: { marginTop: 12 } }, h(StackTable, {
+            head: ["Conta", "Veio", "Entradas", "Saídas", "Transf.", "Saldo"],
+            rows: rows.map((id) => {
+                const a = state.accounts.find((x) => x.id === id);
+                const tr = at.tin[id] - at.tout[id];
+                return { key: id || "none", cols: [a ? a.name : "Sem conta definida", h(MoneyText, { v: at.open[id] }), h("span", { style: { color: COLORS.verdeEscuro } }, fmt(at.inflow[id])), h("span", { style: { color: COLORS.terracotaDark } }, fmt(at.outflow[id])), h("span", { style: { color: COLORS.textSec } }, (tr > 0 ? "+" : "") + fmt(tr)), h(MoneyText, { v: at.close[id], strong: true })] };
+            }),
+        })),
         !complete && h("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 8 } }, "Quer separar por conta bancária e dinheiro e registrar transferências? Mude para o modo completo em Ajustes."));
 }
 
@@ -878,7 +872,7 @@ function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccoun
             h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
                 h(GhostButton, { onClick: onAddTransfer }, h(ArrowUpDown, { size: 16 }), " Nova transferência"),
                 h(PrimaryButton, { onClick: onAddAccount }, h(Plus, { size: 17 }), " Nova conta"))),
-        h("div", { className: "mm-grid mm-grid-3 mm-stats", style: { gap: 12 } },
+        h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 } },
             h(StatCard, { label: "Veio do mês anterior", value: fmt(sumObj(at.open)), color: sumObj(at.open) < 0 ? COLORS.alerta : COLORS.text }),
             h(StatCard, { label: "Saldo no fim de " + monthLabel(monthKey).split(" ")[0], value: fmt(sumObj(at.close)), color: sumObj(at.close) < 0 ? COLORS.alerta : COLORS.verdeEscuro }),
             h(StatCard, { label: "Transferências no mês", value: fmt(monthTransfers.reduce((s, t) => s + (Number(t.value) || 0), 0)), color: COLORS.dourado })),
@@ -918,14 +912,22 @@ function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccoun
                         h(IconButton, { danger: true, onClick: () => onDeleteTransfer(t.id) }, h(Trash2, { size: 16 }))))))),
         keys.length > 0 && h(Card, null,
             h("h3", { style: sectionTitle }, "Saldo mês a mês"),
-            h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5, minWidth: 420 } },
-                h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, ["Mês", "Veio", "Recebi", "Paguei", "Saldo final"].map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
-                h("tbody", null, keys.map((k) => { const r = L.byKey[k]; return h("tr", { key: k, style: { borderTop: `1px solid ${COLORS.borda}`, background: k === monthKey ? "#EAF1FD" : "transparent" } },
-                    h("td", { style: { padding: "7px 6px", fontWeight: 600 } }, monthLabel(k)),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: sumObj(r.open) })),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.verdeEscuro } }, fmt(sumObj(r.inflow))),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.terracotaDark } }, fmt(sumObj(r.outflow))),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: sumObj(r.close), strong: true }))); }))))));
+            h(StackTable, {
+                head: ["Mês", "Veio", "Recebi", "Paguei", "Saldo final"],
+                rows: keys.map((k) => { const r = L.byKey[k]; return { key: k, highlight: k === monthKey, cols: [monthLabel(k), h(MoneyText, { v: sumObj(r.open) }), h("span", { style: { color: COLORS.verdeEscuro } }, fmt(sumObj(r.inflow))), h("span", { style: { color: COLORS.terracotaDark } }, fmt(sumObj(r.outflow))), h(MoneyText, { v: sumObj(r.close), strong: true })] }; }),
+            })));
+}
+
+/* Tabela no computador; no celular cada linha vira um bloco (sem arrastar para os lados) */
+function StackTable({ head, rows }) {
+    const last = head.length - 1;
+    return h("div", null,
+        h("div", { className: "mm-only-desktop", style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5 } },
+            h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, head.map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
+            h("tbody", null, rows.map((r) => h("tr", { key: r.key, style: { borderTop: `1px solid ${COLORS.borda}`, background: r.highlight ? "#EAF1FD" : "transparent" } }, r.cols.map((c, i) => h("td", { key: i, style: { padding: "7px 6px", textAlign: i ? "right" : "left", fontWeight: i === 0 ? 600 : 400 } }, c))))))),
+        h("div", { className: "mm-only-mobile" }, rows.map((r) => h("div", { key: r.key, style: { padding: "9px 4px", borderTop: `1px solid ${COLORS.borda}`, background: r.highlight ? "#EAF1FD" : "transparent", borderRadius: r.highlight ? 8 : 0 } },
+            h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 } }, h("div", { style: { fontWeight: 600, fontSize: 14 } }, r.cols[0]), h("div", { style: { fontSize: 15 } }, r.cols[last])),
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(88px, 1fr))", gap: 6, marginTop: 5 } }, head.slice(1, last).map((l, i) => h("div", { key: l }, h("div", { style: { fontSize: 11, color: COLORS.textSec } }, l), h("div", { style: { fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap" } }, r.cols[i + 1]))))))));
 }
 function AccountSelectField({ label, value, onChange, accounts }) {
     const list = accounts.filter((a) => a.active !== false || a.id === value);
@@ -1238,6 +1240,7 @@ function App() {
         .mm-resumo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; } .mm-resumo-grid > div:first-child { padding-right: 12px; border-right: 1px solid #DAE6EA; } .mm-resumo-grid > div:last-child { padding-left: 12px; } .mm-resumo-body { display: flex; align-items: center; gap: 12px; } .mm-resumo-body > div:last-child { flex: 1; max-width: 230px; } @media (max-width: 560px) { .mm-resumo-body { flex-direction: column; align-items: stretch; gap: 8px; } }
         @media (max-width: 699px) { .mm-stats { grid-template-columns: repeat(3, 1fr); gap: 8px !important; } .mm-stat { padding: 10px 9px !important; } .mm-stat-l { font-size: 11px !important; margin-bottom: 4px !important; } .mm-stat-v { font-size: 14.5px !important; overflow-wrap: anywhere; } }
         .mm-tab-btn { flex: 0 0 auto; }
+        .mm-only-mobile { display: none; } @media (max-width: 699px) { .mm-only-desktop { display: none; } .mm-only-mobile { display: block; } } @media (max-width: 419px) { .mm-stats { grid-template-columns: 1fr 1fr !important; } .mm-stat-v { font-size: 15.5px !important; overflow-wrap: normal !important; white-space: nowrap; } }
         button { font-family: inherit; }
         select, input, textarea { font-family: inherit; }
       `),

@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.12.2
+- Celular: as tabelas "Saldo mês a mês" (Carteira) e a tabela de contas (Visão geral) agora aparecem em blocos, uma conta/mês por bloco,
+  sem precisar arrastar o dedo para os lados. No computador continuam como tabela.
 v1.12.1
 - Celular: o zoom por pinça e o toque duplo para ampliar foram desativados, porque ampliar a tela quebrava o layout.
   (Nas versões anteriores o zoom era permitido.)
