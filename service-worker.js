@@ -1,7 +1,7 @@
 // Só é registrado quando o app está publicado em https (instalação pelo Chrome).
 // Abrindo o index.html direto do arquivo, o app funciona sem service worker.
 // Sempre tenta a rede primeiro e REVALIDA os arquivos (cache: "no-cache"), para a versão nova chegar logo.
-const CACHE = "meumes-v1.11.0";
+const CACHE = "meumes-v1.12.0";
 const FILES = ["./", "./index.html", "./manifest.json",
   "./icon-192.png", "./icon-512.png", "./icon-512-maskable.png", "./apple-touch-icon.png", "./favicon-32.png", "./icon-16.png", "./MeuMes.ico"];
 self.addEventListener("install", (e) => {

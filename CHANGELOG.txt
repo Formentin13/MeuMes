@@ -1,5 +1,19 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.12.0
+- Dois modos de uso, à escolha de quem usa (na primeira abertura e depois em Ajustes > Modo de uso). Os dados são mantidos nos dois:
+  * SIMPLES: tudo como antes, mais o saldo de um mês para o outro (o que veio do mês anterior + o que recebi - o que paguei).
+    Dá para informar o saldo inicial em Ajustes.
+  * COMPLETO: além disso, cadastro de contas bancárias, dinheiro, carteira digital e poupança; ao lançar uma receita ou uma
+    conta você escolhe a conta em que recebeu / de onde pagou; transferências entre contas; saldo de cada conta e o total, mês a mês.
+- Visão geral: novo cartão "Saldo mês a mês" (veio do mês anterior, recebi, paguei, saldo no fim do mês e saldo previsto).
+- Nova aba "Carteira" (modo completo): contas com saldo, transferências do mês e quadro de saldo mês a mês.
+- Cartão de crédito: no modo completo, escolha a conta usada para pagar a fatura de cada mês.
+- Só entra no saldo o que está marcado como RECEBIDO (receitas) e PAGO (contas e fatura); transferências valem pela data.
+- Conta que já tem lançamentos não é excluída (pergunta se deseja desativar, e o histórico continua).
+- Lançamentos antigos sem conta aparecem em "Sem conta definida"; há um botão para atribuí-los de uma vez a uma conta.
+- CSV: nova coluna "Conta" e as transferências. Backup e restauração incluem contas, transferências e o modo escolhido
+  (backups antigos continuam abrindo).
 v1.11.0
 - O cartão "Instalar no celular" agora é "Instalar no celular / computador": o botão Instalar também aparece no Chrome e
   no Edge do computador, e as instruções passam a incluir o computador.

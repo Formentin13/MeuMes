@@ -1,4 +1,4 @@
-﻿MEU MÊS v1.11.0 - controle financeiro pessoal
+﻿MEU MÊS v1.12.0 - controle financeiro pessoal
 
 O app inteiro está em index.html e funciona de DOIS jeitos:
 
@@ -20,6 +20,11 @@ JEITO 2 - INSTALAR COMO APLICATIVO NO ANDROID (publicar no GitHub Pages)
 4) Link: https://SEU-USUARIO.github.io/MeuMes/
 5) No Chrome do Android, abra o link e toque em "Instalar" na faixa azul (ou nos três pontinhos > Instalar app).
 iPhone (Safari): abra o link, Compartilhar > Adicionar à Tela de Início.
+
+MODOS DE USO (Ajustes > Modo de uso; a escolha aparece na primeira abertura)
+- SIMPLES: contas, receitas, cartão, planejamento e metas, com o saldo de um mês passando para o seguinte.
+- COMPLETO: também contas bancárias/dinheiro, a conta de cada receita e pagamento, transferências entre contas e o saldo de cada conta.
+O saldo só conta o que está marcado como recebido/pago. Os dados são mantidos ao trocar de modo.
 
 BACKUP: Ajustes > Baixar backup (arquivo) e Exportar CSV. Para recuperar: Ajustes > Restaurar backup.
 
