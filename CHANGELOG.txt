@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.12.1
+- Celular: o zoom por pinça e o toque duplo para ampliar foram desativados, porque ampliar a tela quebrava o layout.
+  (Nas versões anteriores o zoom era permitido.)
 v1.12.0
 - Dois modos de uso, à escolha de quem usa (na primeira abertura e depois em Ajustes > Modo de uso). Os dados são mantidos nos dois:
   * SIMPLES: tudo como antes, mais o saldo de um mês para o outro (o que veio do mês anterior + o que recebi - o que paguei).
