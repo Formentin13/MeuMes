@@ -1,5 +1,16 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.13.0
+- A aba "Contas" agora se chama "Despesas" (e os botões/textos: "Adicionar despesa", "Despesas do mês" etc.),
+  para não confundir com as contas bancárias da Carteira.
+- Despesas em vermelho suave e com sinal de menos (-R$ 100,00) em todo o app: lista de despesas, cards da Visão geral,
+  Resumo, fatura e parcelas do cartão, saídas da Carteira. Receitas continuam em verde, com sinal de mais no Extrato.
+- NOVA aba "Extrato": tudo que entrou (recebido) e foi pago, em ordem de data, com o saldo depois de cada lançamento.
+  * Filtro por conta (Todas as contas, cada banco/dinheiro/carteira, ou Sem conta definida) - no modo completo.
+  * Período: mês selecionado ou todos os meses.
+  * Mostra saldo anterior, entradas, saídas e saldo final; transferências entram como saída/entrada ao filtrar uma conta.
+  * Botão Exportar CSV.
+- Celular: botões da tela Despesas quebram de linha em telas estreitas (sem rolagem lateral).
 v1.12.2
 - Celular: as tabelas "Saldo mês a mês" (Carteira) e a tabela de contas (Visão geral) agora aparecem em blocos, uma conta/mês por bloco,
   sem precisar arrastar o dedo para os lados. No computador continuam como tabela.
