@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.13.2
+- Valores zerados agora aparecem como "–" em cinza claro, em vez de "R$ 0,00": cards da Visão geral, Carteira, Extrato,
+  tabela de saldo mês a mês e totais. Só o que tem valor mostra número e cor.
 v1.13.1
 - Valores zerados (R$ 0,00) agora aparecem em cinza claro, sem vermelho/verde/azul e sem sinal de menos, em todo o app
   (cards da Visão geral, Carteira, Extrato, listas). Só o que tem valor ganha cor.
