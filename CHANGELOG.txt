@@ -1,5 +1,13 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.15.0
+- Despesas e Receitas: lançamentos listados por data (chip com dia/mês), com campo de pesquisa e filtros:
+  * Despesas: situação (Todas/Pendentes/Vencidas/Pagas), categoria, fixas/variáveis, conta (modo completo) e ordem (data crescente/decrescente, maior valor, nome).
+  * Receitas: situação (Todas/Previstas/Recebidas), forma de recebimento, conta (modo completo) e ordem.
+  * Pesquisa por nome, categoria, observação, forma e conta (ignora acentos); contador "N de M lançamentos" e botão "Limpar filtros".
+- Extrato: ao clicar em um lançamento abre um card com as informações (data, valor, situação, categoria/forma, conta, observação) e o botão Editar.
+  A edição abre a mesma janela das telas de Despesas/Receitas, sem sair do Extrato; funciona também no período "Todos os meses" (grava no mês do lançamento).
+  Transferências também podem ser editadas; a fatura do cartão mostra as informações e leva à aba Cartão.
 v1.14.3
 - Carteira e Extrato voltam a aparecer somente no modo completo (no modo simples as duas abas ficam escondidas).
 - Mantido: botões "Nova transferência" e "Nova conta" no Extrato, e Saldo mês a mês com uma linha para cada conta + Total (modo completo).
