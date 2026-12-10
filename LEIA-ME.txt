@@ -1,4 +1,4 @@
-﻿MEU MÊS v1.15.0 - controle financeiro pessoal
+﻿MEU MÊS v1.15.1 - controle financeiro pessoal
 
 O app inteiro está em index.html e funciona de DOIS jeitos:
 

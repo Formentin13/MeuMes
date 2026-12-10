@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.15.0";
+const VERSION = "1.15.1";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -677,14 +677,54 @@ const inputStyle = {
     fontSize: 15, color: COLORS.text, background: "#FAFCFD", outline: "none", boxSizing: "border-box",
     fontFamily: "inherit",
 };
+/* trava a rolagem da tela de fundo enquanto houver uma janela aberta (celular) */
+function useScrollLock() {
+    useEffect(() => {
+        const w = window, bd = document.body;
+        w.__mmLocks = (w.__mmLocks || 0) + 1;
+        if (w.__mmLocks === 1) {
+            w.__mmY = w.scrollY || 0;
+            bd.style.position = "fixed"; bd.style.top = -w.__mmY + "px"; bd.style.left = "0"; bd.style.right = "0"; bd.style.width = "100%";
+        }
+        return () => {
+            w.__mmLocks--;
+            if (w.__mmLocks === 0) {
+                bd.style.position = ""; bd.style.top = ""; bd.style.left = ""; bd.style.right = ""; bd.style.width = "";
+                w.scrollTo(0, w.__mmY || 0);
+            }
+        };
+    }, []);
+}
+/* campo numerico inteiro: ao tocar, limpa e mostra o valor atual como sugestao; se ficar vazio, volta ao valor anterior */
+function IntField({ value, onChange, min, max, step }) {
+    const [txt, setTxt] = useState(String(value == null ? "" : value));
+    const [focus, setFocus] = useState(false);
+    useEffect(() => { if (!focus) setTxt(String(value == null ? "" : value)); }, [value, focus]);
+    return React.createElement("input", {
+        style: inputStyle, type: "number", inputMode: step ? "decimal" : "numeric", step: step, min: min, max: max,
+        value: txt, placeholder: String(value == null ? "" : value),
+        onFocus: () => { setFocus(true); setTxt(""); },
+        onChange: (e) => { setTxt(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && isFinite(n)) onChange(n); },
+        onBlur: () => {
+            setFocus(false);
+            if (txt === "") { setTxt(String(value == null ? "" : value)); return; }
+            let n = Number(txt);
+            if (!isFinite(n)) { setTxt(String(value)); return; }
+            if (min != null && n < Number(min)) n = Number(min);
+            if (max != null && n > Number(max)) n = Number(max);
+            setTxt(String(n)); onChange(n);
+        },
+    });
+}
 function Modal({ title, onClose, children, wide }) {
+    useScrollLock();
     return (React.createElement("div", { style: {
             position: "fixed", inset: 0, background: "rgba(15,61,71,0.35)", zIndex: 100,
-            display: "flex", alignItems: "flex-end", justifyContent: "center",
+            display: "flex", alignItems: "flex-end", justifyContent: "center", overscrollBehavior: "contain", touchAction: "none",
         }, onClick: onClose },
         React.createElement("div", { onClick: (e) => e.stopPropagation(), style: {
                 background: COLORS.bg, borderRadius: "22px 22px 0 0", padding: "22px 22px 28px",
-                width: "100%", maxWidth: wide ? 640 : 480, maxHeight: "88vh", overflowY: "auto",
+                width: "100%", maxWidth: wide ? 640 : 480, maxHeight: "88vh", overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y", WebkitOverflowScrolling: "touch",
                 boxShadow: "0 -8px 40px rgba(0,0,0,0.2)",
             } },
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 } },
@@ -1538,8 +1578,9 @@ function ResumoScreen({ state, hasCard, startKey, onClose }) {
     const money = (v) => (mode === "despesas" ? fmtNeg(v) : fmt(v));
     const diff = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : null;
     const seg = (k, l) => React.createElement("button", { key: k, onClick: () => setMode(k), style: { flex: 1, padding: "11px", borderRadius: 12, border: `1.5px solid ${mode === k ? COLORS.terracota : COLORS.borda}`, background: mode === k ? COLORS.terracota : COLORS.card, color: mode === k ? "#fff" : COLORS.text, fontWeight: 600, fontSize: 14.5, cursor: "pointer" } }, l);
+    useScrollLock();
     useEffect(() => { const h = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
-    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 200, background: COLORS.bg, overflowY: "auto", WebkitOverflowScrolling: "touch" } },
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 200, background: COLORS.bg, overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" } },
         React.createElement("div", { style: { maxWidth: 560, margin: "0 auto", padding: "16px 16px 40px" } },
             React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 14 } },
                 React.createElement(IconButton, { onClick: onClose, title: "Voltar" }, React.createElement(ChevronLeft, { size: 22 })),
@@ -1763,7 +1804,7 @@ function BillModal({ complete, accounts, defaultAccount, data, onSave, onClose }
             React.createElement(Field, { label: "Valor (R$)" },
                 React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }), placeholder: "0,00" })),
             React.createElement(Field, { label: "Dia do vencimento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.dueDay, onChange: (e) => setForm({ ...form, dueDay: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 31, value: form.dueDay, onChange: (n) => setForm({ ...form, dueDay: n }) }))),
         React.createElement(Field, { label: "Situação" },
             React.createElement("div", { style: { display: "flex", gap: 8 } }, [["pendente", "Pendente"], ["paga", "Paga"]].map(([k, l]) => {
                 const on = (form.status === "paga") === (k === "paga");
@@ -1863,7 +1904,7 @@ function IncomeModal({ complete, accounts, defaultAccount, data, onSave, onClose
             React.createElement(Field, { label: "Valor (R$)" },
                 React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }) })),
             React.createElement(Field, { label: "Dia previsto" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.day, onChange: (e) => setForm({ ...form, day: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 31, value: form.day, onChange: (n) => setForm({ ...form, day: n }) }))),
         React.createElement(Field, { label: "Situação" },
             React.createElement("div", { style: { display: "flex", gap: 8 } }, [["prevista", "Prevista"], ["recebida", "Recebida"]].map(([k, l]) => {
                 const on = (form.status === "recebida") === (k === "recebida");
@@ -1978,12 +2019,12 @@ function CardConfigModal({ data, onSave, onClose }) {
         React.createElement(Field, { label: "Nome do cart\u00E3o" },
             React.createElement("input", { style: inputStyle, value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }), placeholder: "Ex: Nubank" })),
         React.createElement(Field, { label: "Limite (R$)" },
-            React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.limit, onChange: (e) => setForm({ ...form, limit: Number(e.target.value) }) })),
+            React.createElement(IntField, { step: "0.01", value: form.limit, onChange: (n) => setForm({ ...form, limit: n }) })),
         React.createElement("div", { className: "mm-grid mm-grid-2", style: { gap: 12 } },
             React.createElement(Field, { label: "Dia do fechamento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.closingDay, onChange: (e) => setForm({ ...form, closingDay: Number(e.target.value) }) })),
+                React.createElement(IntField, { min: 1, max: 31, value: form.closingDay, onChange: (n) => setForm({ ...form, closingDay: n }) })),
             React.createElement(Field, { label: "Dia do vencimento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.dueDay, onChange: (e) => setForm({ ...form, dueDay: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 31, value: form.dueDay, onChange: (n) => setForm({ ...form, dueDay: n }) }))),
         React.createElement(PrimaryButton, { full: true, onClick: () => onSave(form) }, "Salvar cart\u00E3o")));
 }
 function PurchaseModal({ data, onSave, onClose }) {
@@ -1995,7 +2036,7 @@ function PurchaseModal({ data, onSave, onClose }) {
             React.createElement(Field, { label: "Valor total (R$)" },
                 React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.totalValue, onChange: (e) => setForm({ ...form, totalValue: e.target.value }) })),
             React.createElement(Field, { label: "Parcelas" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "48", value: form.installments, onChange: (e) => setForm({ ...form, installments: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 48, value: form.installments, onChange: (n) => setForm({ ...form, installments: n }) }))),
         React.createElement(Field, { label: "M\u00EAs da primeira parcela" },
             React.createElement(MonthSelect, { value: form.firstMonth, onChange: (v) => setForm({ ...form, firstMonth: v }) })),
         React.createElement(Field, { label: "Categoria" },

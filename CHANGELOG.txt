@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.15.1
+- Celular: com uma janela aberta (card do Extrato, adicionar/editar despesa ou receita etc.), a tela de fundo não rola mais ao arrastar o dedo.
+- Campos numéricos (Dia do vencimento, Dia, Limite do cartão, Dia de fechamento, Parcelas): ao tocar, o campo fica limpo e o valor atual aparece como sugestão, como no campo Valor. Se sair sem digitar, volta ao valor anterior; valores fora do limite (ex.: dia 40) são ajustados ao sair.
 v1.15.0
 - Despesas e Receitas: lançamentos listados por data (chip com dia/mês), com campo de pesquisa e filtros:
   * Despesas: situação (Todas/Pendentes/Vencidas/Pagas), categoria, fixas/variáveis, conta (modo completo) e ordem (data crescente/decrescente, maior valor, nome).
