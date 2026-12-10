@@ -1,5 +1,10 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.13.1
+- Valores zerados (R$ 0,00) agora aparecem em cinza claro, sem vermelho/verde/azul e sem sinal de menos, em todo o app
+  (cards da Visão geral, Carteira, Extrato, listas). Só o que tem valor ganha cor.
+- Os botões "Copiar mês anterior" + "Adicionar despesa" (e "Nova transferência" + "Nova conta" na Carteira) ficam sempre lado a lado:
+  no celular dividem a largura igualmente e o texto quebra em duas linhas se precisar; no computador mantêm o tamanho normal.
 v1.13.0
 - A aba "Contas" agora se chama "Despesas" (e os botões/textos: "Adicionar despesa", "Despesas do mês" etc.),
   para não confundir com as contas bancárias da Carteira.
