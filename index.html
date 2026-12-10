@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.13.2";
+const VERSION = "1.13.3";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -541,7 +541,8 @@ const DEFAULT_FIXED_BILLS = [
 ];
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const fmt = (v) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const DASH = "–";
+const DASH = "R$ -";
+const tint = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c || ""); if (!m) return c; const n = parseInt(m[1], 16); const mix = (v) => Math.round(v + (255 - v) * 0.55); return "rgb(" + mix(n >> 16) + "," + mix((n >> 8) & 255) + "," + mix(n & 255) + ")"; };
 const fmtD = (v) => (Math.abs(Number(v) || 0) < 0.005 ? DASH : fmt(v));
 const pct = (v) => `${(Number(v) || 0).toFixed(1).replace(".0", "")}%`;
 const MONTH_NAMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
@@ -769,7 +770,7 @@ function ledgerFor(state, upToKey) {
     return { ids, byKey, at, first: keys[0] || null };
 }
 function MoneyText({ v, strong }) {
-    return h("span", { style: { color: v < 0 ? COLORS.alerta : (Math.abs(v) < 0.005 ? COLORS.zero : COLORS.text), fontWeight: strong ? 700 : 500 } }, fmtD(v));
+    return h("span", { style: { color: v < 0 ? COLORS.alerta : (Math.abs(v) < 0.005 ? tint(COLORS.text) : COLORS.text), fontWeight: strong ? 700 : 500 } }, fmtD(v));
 }
 const modeBtn = (on) => ({ flex: 1, padding: "11px", borderRadius: 12, border: `1.5px solid ${on ? COLORS.terracota : COLORS.borda}`, background: on ? COLORS.terracota : "transparent", color: on ? "#fff" : COLORS.text, fontWeight: 600, cursor: "pointer" });
 
@@ -855,7 +856,7 @@ function TransferModal({ data, accounts, monthKey, onSave, onClose }) {
 }
 
 /* ---------------------------------- Despesas em vermelho suave e Extrato (v1.13) ---------------------------------- */
-const dz = (v, c) => (Math.abs(Number(v) || 0) < 0.005 ? COLORS.zero : c);
+const dz = (v, c) => (Math.abs(Number(v) || 0) < 0.005 ? tint(c) : c);
 const fmtNeg = (v) => { const n = Number(v) || 0; return n === 0 ? DASH : "−" + fmt(Math.abs(n)); };
 const fmtPos = (v) => { const n = Number(v) || 0; return n === 0 ? DASH : "+" + fmt(Math.abs(n)); };
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -1607,8 +1608,7 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
 }
 const sectionTitle = { fontFamily: "'Playfair Display', serif", fontSize: 18, fontWeight: 600, margin: "0 0 14px" };
 function StatCard({ label, value, color }) {
-    if (value === fmt(0)) { value = DASH; color = COLORS.zero; }
-    else if (value === DASH) color = COLORS.zero;
+    if (value === fmt(0) || value === DASH) { value = DASH; color = tint(color); }
     return (React.createElement(Card, { className: "mm-stat", style: { padding: "16px 16px" } },
         React.createElement("div", { className: "mm-stat-l", style: { fontSize: 12.5, color: COLORS.textSec, fontWeight: 600, marginBottom: 6 } }, label),
         React.createElement("div", { className: "mm-stat-v", style: { fontSize: 19, fontWeight: 700, color } }, value)));

@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.13.3
+- Valores vazios agora aparecem como "R$ -" (em vez de R$ 0,00), numa versão mais clara da cor que o valor teria:
+  receitas em verde claro, despesas em vermelho claro, saldos em cinza. Vale para cards, Carteira, Extrato e tabelas.
 v1.13.2
 - Valores zerados agora aparecem como "–" em cinza claro, em vez de "R$ 0,00": cards da Visão geral, Carteira, Extrato,
   tabela de saldo mês a mês e totais. Só o que tem valor mostra número e cor.
