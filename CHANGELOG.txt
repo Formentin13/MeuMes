@@ -1,5 +1,23 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.14.3
+- Carteira e Extrato voltam a aparecer somente no modo completo (no modo simples as duas abas ficam escondidas).
+- Mantido: botões "Nova transferência" e "Nova conta" no Extrato, e Saldo mês a mês com uma linha para cada conta + Total (modo completo).
+v1.14.2
+- Nenhuma tela some mais. A aba Carteira fica sempre visível (no modo simples ela explica o modo completo e tem o botão "Usar o modo completo").
+- Extrato: voltaram os botões "Nova transferência" e "Nova conta" (modo completo); no modo simples aparece "Usar contas e transferências".
+- Saldo mês a mês: uma linha para cada conta cadastrada (mesmo sem movimento), mais a linha Total. No modo simples mostra uma linha "Todas as contas".
+- Mantido o layout da v1.14.1 (cabeçalho em uma linha e abas em pasta).
+v1.14.1
+- Abas no estilo "pasta" (folder tabs): a aba atual fica em destaque, branca, mais alta e com contorno nos lados e em cima,
+  aberta para o conteúdo; as outras abas ficam mais baixas e em cinza claro. O contorno muda conforme você troca de aba.
+v1.14.0
+- Cabeçalho em uma linha: logo, nome e versão à esquerda; mês (setas) e "Instalar" à direita. No celular o mês passa para a linha de baixo.
+  O convite "Instalar" virou um link discreto (aparece só quando o navegador permite instalar). Fontes e ícone continuam os mesmos.
+- Abas com contorno (sublinhado) na aba atual: ao trocar de tela, o sublinhado acompanha a aba, mostrando onde você está.
+  No celular, a aba atual rola para a vista.
+- "Saldo mês a mês" passou para o fim da Visão geral.
+- "Veio" / "Veio do mês anterior" agora se chama "Saldo anterior" (Visão geral, Carteira e Extrato).
 v1.13.3
 - Valores vazios agora aparecem como "R$ -" (em vez de R$ 0,00), numa versão mais clara da cor que o valor teria:
   receitas em verde claro, despesas em vermelho claro, saldos em cinza. Vale para cards, Carteira, Extrato e tabelas.
