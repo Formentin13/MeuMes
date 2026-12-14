@@ -1,5 +1,10 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.16.0
+- Olho no topo (ao lado das setas do mês): oculta e mostra todos os valores da tela. A escolha fica guardada.
+- Despesas: o dia do vencimento agora nasce em 0 (= sem vencimento), ideal para compras como o mercado. Sem vencimento não fica "vencida" e não entra em "Próximos vencimentos".
+- Listas de Despesas e Receitas passam a ser ordenadas pela data de pagamento/recebimento; o que ainda não ocorreu aparece pelo vencimento (ou dia previsto) e o que não tem vencimento vai para o fim. O chip mostra essa data (ou um traço).
+- Tour: na instalação mostra como usar o app e as novidades; nas atualizações mostra só as novidades da versão. Pode ser revisto em Ajustes > Tour do app.
 v1.15.1
 - Celular: com uma janela aberta (card do Extrato, adicionar/editar despesa ou receita etc.), a tela de fundo não rola mais ao arrastar o dedo.
 - Campos numéricos (Dia do vencimento, Dia, Limite do cartão, Dia de fechamento, Parcelas): ao tocar, o campo fica limpo e o valor atual aparece como sugestão, como no campo Valor. Se sair sem digitar, volta ao valor anterior; valores fora do limite (ex.: dia 40) são ajustados ao sair.
