@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.17.1";
+const VERSION = "1.18.0";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -777,11 +777,24 @@ function accountUsage(state, id) {
 }
 /* Saldo mês a mês: o saldo final de um mês é o saldo que "vem" para o seguinte.
    Conta como dinheiro que entrou/saiu: receitas RECEBIDAS e contas PAGAS (no mês a que pertencem), fatura do cartão paga e transferências (pela data). */
+/* pagamentos e recebimentos contam no mes da DATA em que aconteceram (nao no mes em que a despesa/receita esta cadastrada) */
+function cashEvents(state) {
+    const out = [];
+    const ek = (d, mk) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 7) : mk);
+    Object.keys(state.months).forEach((mk) => {
+        const m = state.months[mk] || {};
+        (m.incomes || []).forEach((i) => { if (i.status === "recebida") out.push({ k: ek(i.recDate, mk), mk, kind: "in", item: i }); });
+        (m.bills || []).forEach((b) => { if (b.status === "paga") out.push({ k: ek(b.payDate, mk), mk, kind: "out", item: b }); });
+    });
+    return out;
+}
+const eventsByKey = (evs) => { const o = {}; evs.forEach((e) => { (o[e.k] = o[e.k] || []).push(e); }); return o; };
 function ledgerFor(state, upToKey) {
     const complete = isComplete(state);
     const ids = complete ? [NO_ACCOUNT, ...state.accounts.map((a) => a.id)] : [NO_ACCOUNT];
     const zero = () => { const o = {}; ids.forEach((id) => { o[id] = 0; }); return o; };
-    const keys = [...Object.keys(state.months), ...(complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [])].filter(Boolean).sort();
+    const evs = cashEvents(state), evBy = eventsByKey(evs);
+    const keys = [...Object.keys(state.months), ...evs.map((e) => e.k), ...(complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [])].filter(Boolean).sort();
     const opening = zero();
     if (complete) state.accounts.forEach((a) => { opening[a.id] = Number(a.initial) || 0; });
     else opening[NO_ACCOUNT] = Number(state.settings.initialBalance) || 0;
@@ -793,9 +806,8 @@ function ledgerFor(state, upToKey) {
             const m = state.months[k];
             const inflow = zero(), outflow = zero(), tin = zero(), tout = zero();
             const acc = (id) => (ids.includes(id || NO_ACCOUNT) ? (id || NO_ACCOUNT) : NO_ACCOUNT);
+            (evBy[k] || []).forEach((e) => { const v = Number(e.item.value) || 0, a = acc(complete ? e.item.accountId : NO_ACCOUNT); if (e.kind === "in") inflow[a] += v; else outflow[a] += v; });
             if (m) {
-                (m.incomes || []).forEach((i) => { if (i.status === "recebida") inflow[acc(complete ? i.accountId : NO_ACCOUNT)] += Number(i.value) || 0; });
-                (m.bills || []).forEach((b) => { if (b.status === "paga") outflow[acc(complete ? b.accountId : NO_ACCOUNT)] += Number(b.value) || 0; });
                 if (hasCard && m.cardInvoiceStatus === "paga") {
                     const inv = (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, k); return s + (x ? x.value : 0); }, 0);
                     outflow[acc(complete ? m.cardInvoiceAccountId : NO_ACCOUNT)] += inv;
@@ -911,7 +923,8 @@ function buildStatement(state, monthKey, allMonths, accFilter) {
     const complete = isComplete(state);
     const hasCard = ((state.cardConfig && state.cardConfig.name) || "").trim().length > 0;
     const tKeys = complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [];
-    const allKeys = [...Object.keys(state.months), ...tKeys].filter(Boolean).sort();
+    const evs = cashEvents(state), evBy = eventsByKey(evs);
+    const allKeys = [...Object.keys(state.months), ...evs.map((e) => e.k), ...tKeys].filter(Boolean).sort();
     const lastKey = allKeys.length ? allKeys[allKeys.length - 1] : monthKey;
     const L = ledgerFor(state, allMonths ? lastKey : monthKey);
     const keys = allMonths ? Object.keys(L.byKey).sort() : [monthKey];
@@ -929,9 +942,13 @@ function buildStatement(state, monthKey, allMonths, accFilter) {
         if (bal === null) bal = open;
         const m = state.months[k];
         const rows = [];
+        (evBy[k] || []).forEach((e) => {
+            const i = e.item, b = e.item;
+            if (!inScope(e.item.accountId)) return;
+            if (e.kind === "in") rows.push({ id: "i" + i.id, k, kind: "in", date: i.recDate || (e.mk + "-" + pad2(i.day || 1)), title: i.name, sub: [RECEIPT_METHODS[i.recMethod], complete ? accLabel(norm(i.accountId)) : ""].filter(Boolean).join(" · "), value: Number(i.value) || 0, entry: { kind: "income", item: i, mk: e.mk } });
+            else rows.push({ id: "b" + b.id, k, kind: "out", date: b.payDate || (e.mk + "-" + pad2(b.dueDay || 1)), title: b.name, sub: [catInfo(b.category).label, PAY_METHODS[b.payMethod], complete ? accLabel(norm(b.accountId)) : ""].filter(Boolean).join(" · "), value: Number(b.value) || 0, entry: { kind: "bill", item: b, mk: e.mk } });
+        });
         if (m) {
-            (m.incomes || []).forEach((i) => { if (i.status === "recebida" && inScope(i.accountId)) rows.push({ id: "i" + i.id, k, kind: "in", date: i.recDate || (k + "-" + pad2(i.day || 1)), title: i.name, sub: [RECEIPT_METHODS[i.recMethod], complete ? accLabel(norm(i.accountId)) : ""].filter(Boolean).join(" · "), value: Number(i.value) || 0, entry: { kind: "income", item: i, mk: k } }); });
-            (m.bills || []).forEach((b) => { if (b.status === "paga" && inScope(b.accountId)) rows.push({ id: "b" + b.id, k, kind: "out", date: b.payDate || (k + "-" + pad2(b.dueDay || 1)), title: b.name, sub: [catInfo(b.category).label, PAY_METHODS[b.payMethod], complete ? accLabel(norm(b.accountId)) : ""].filter(Boolean).join(" · "), value: Number(b.value) || 0, entry: { kind: "bill", item: b, mk: k } }); });
             if (hasCard && m.cardInvoiceStatus === "paga" && inScope(m.cardInvoiceAccountId)) {
                 const inv = (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, k); return s + (x ? x.value : 0); }, 0);
                 if (inv > 0) rows.push({ id: "f" + k, k, kind: "out", date: k + "-" + pad2(state.cardConfig.dueDay || 1), title: "Fatura " + state.cardConfig.name, sub: ["Cartão", complete ? accLabel(norm(m.cardInvoiceAccountId)) : ""].filter(Boolean).join(" · "), value: inv, entry: { kind: "invoice", item: null, mk: k } });
@@ -1176,6 +1193,7 @@ const TOUR_HOW = [
     { title: "Cart\u00e3o, Planejamento e backup", text: "Cart\u00e3o controla compras e parcelas. Planejamento guarda metas e or\u00e7amentos por categoria. Em Ajustes fica o backup: baixe de vez em quando para n\u00e3o perder seus dados. Voc\u00ea pode rever este tour em Ajustes." },
 ];
 const TOUR_NEWS = [
+    { v: "1.18.0", title: "Novidade: saldos pela data do pagamento", text: "Extrato, Carteira e Saldo m\u00eas a m\u00eas agora contam cada pagamento e recebimento no m\u00eas em que aconteceu. Uma despesa de dezembro paga em novembro sai do saldo de novembro." },
     { v: "1.17.0", title: "Novidade: bot\u00e3o + flutuante", text: "O bot\u00e3o redondo com + no canto da tela abre as op\u00e7\u00f5es Adicionar despesa e Adicionar receita, de qualquer aba." },
     { v: "1.17.0", title: "Novidade: vencimento com data", text: "Ao adicionar uma despesa, use o campo Vencimento para escolher a data completa (abre no m\u00eas atual; troque o m\u00eas se precisar). Se for de outro m\u00eas, a despesa vai para aquele m\u00eas. O pagamento pode acontecer em qualquer data." },
     { v: "1.17.0", title: "Novidade: pesquisa por valor", text: "A pesquisa de Despesas e Receitas agora tamb\u00e9m encontra pelo valor, por exemplo 1200 ou 1.200,50." },

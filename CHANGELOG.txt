@@ -1,5 +1,9 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.18.0
+- Saldos pela data do pagamento: Extrato, Carteira e Saldo mês a mês agora contam cada pagamento e recebimento no mês da data em que aconteceu, e não no mês em que a despesa/receita está cadastrada. Ex.: despesa de dezembro paga em 28/11 sai do saldo de novembro.
+- Cards da Visão geral (Despesas, Já pago, Falta pagar, Receitas) continuam por mês de cadastro.
+- Ao editar um lançamento pelo Extrato, ele é gravado no mês em que está cadastrado.
 v1.17.1
 - Despesa: os dois campos de vencimento viraram um só, "Vencimento", com data. Em branco = sem vencimento (ex.: mercado). Ao tocar, o calendário abre no mês atual e você troca de mês se precisar; o botão "Sem vencimento" limpa a data.
 - A data de vencimento (e o mês em que a despesa fica) é independente da data do pagamento, que pode ser em qualquer dia.
