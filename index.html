@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.17.0";
+const VERSION = "1.17.1";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -1168,7 +1168,7 @@ function Fab({ onBill, onIncome }) {
 const cmpVer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 const TOUR_HOW = [
     { title: "Bem-vindo ao Meu M\u00eas", text: "O Meu M\u00eas mostra, m\u00eas a m\u00eas, o que entra, o que sai e quanto sobra. Tudo fica guardado no seu aparelho. Este tour r\u00e1pido mostra como usar." },
-    { title: "Despesas", text: "Na aba Despesas, cadastre o que voc\u00ea paga: fixas (aluguel, internet) e vari\u00e1veis. Quando pagar, toque no check para marcar como paga. Para compras sem vencimento, como o mercado, deixe o dia do vencimento em 0." },
+    { title: "Despesas", text: "Na aba Despesas, cadastre o que voc\u00ea paga: fixas (aluguel, internet) e vari\u00e1veis. Quando pagar, toque no check para marcar como paga. Para compras sem vencimento, como o mercado, deixe o vencimento em branco." },
     { title: "Receitas", text: "Na aba Receitas, cadastre sal\u00e1rio e outras entradas. Toque no check quando o dinheiro cair para marcar como recebida. As listas t\u00eam pesquisa, filtros e ordem por data." },
     { title: "Vis\u00e3o geral", text: "A Vis\u00e3o geral resume o m\u00eas: quanto entrou, quanto saiu, o saldo livre, as categorias que mais pesam e os pr\u00f3ximos vencimentos. Use as setas do topo para trocar de m\u00eas." },
     { title: "Olho: ocultar valores", text: "Toque no olho no topo da tela para esconder todos os valores (bom para usar em p\u00fablico). Toque de novo para mostrar. O app lembra sua escolha." },
@@ -1177,10 +1177,10 @@ const TOUR_HOW = [
 ];
 const TOUR_NEWS = [
     { v: "1.17.0", title: "Novidade: bot\u00e3o + flutuante", text: "O bot\u00e3o redondo com + no canto da tela abre as op\u00e7\u00f5es Adicionar despesa e Adicionar receita, de qualquer aba." },
-    { v: "1.17.0", title: "Novidade: vencimento em outro m\u00eas", text: "Ao adicionar uma despesa, escolha a data completa do vencimento. Se for de outro m\u00eas, ela vai direto para aquele m\u00eas." },
+    { v: "1.17.0", title: "Novidade: vencimento com data", text: "Ao adicionar uma despesa, use o campo Vencimento para escolher a data completa (abre no m\u00eas atual; troque o m\u00eas se precisar). Se for de outro m\u00eas, a despesa vai para aquele m\u00eas. O pagamento pode acontecer em qualquer data." },
     { v: "1.17.0", title: "Novidade: pesquisa por valor", text: "A pesquisa de Despesas e Receitas agora tamb\u00e9m encontra pelo valor, por exemplo 1200 ou 1.200,50." },
     { v: "1.16.0", title: "Novidade: olho para ocultar valores", text: "Um olho no topo esconde e mostra todos os valores da tela. O app lembra sua escolha." },
-    { v: "1.16.0", title: "Novidade: despesas sem vencimento", text: "Ao adicionar uma despesa, o dia do vencimento j\u00e1 vem em 0 (sem vencimento), ideal para compras como o mercado. Elas n\u00e3o ficam vencidas e n\u00e3o entram nos pr\u00f3ximos vencimentos." },
+    { v: "1.16.0", title: "Novidade: despesas sem vencimento", text: "Ao adicionar uma despesa, o vencimento j\u00e1 vem em branco (sem vencimento), ideal para compras como o mercado. Elas n\u00e3o ficam vencidas e n\u00e3o entram nos pr\u00f3ximos vencimentos." },
     { v: "1.16.0", title: "Novidade: listas pela data de pagamento", text: "Despesas e Receitas agora s\u00e3o listadas pela data em que foram pagas ou recebidas. O que ainda n\u00e3o aconteceu aparece pelo vencimento e o que n\u00e3o tem vencimento vai para o fim." },
     { v: "1.15.0", title: "Novidade: pesquisa, filtros e Extrato detalhado", text: "Despesas e Receitas t\u00eam pesquisa e filtros. No Extrato (modo completo), toque em um lan\u00e7amento para ver os detalhes e editar sem sair da tela." },
 ];
@@ -1893,6 +1893,13 @@ function Contas({ accountName, month, monthKey, filter, setFilter, hasCard, card
                 b.note && React.createElement("div", { style: { marginTop: 8, fontSize: 13, color: COLORS.textSec } }, b.note)));
         })))));
 }
+const dueVal = (form, mk) => {
+    if (form.dueDate) return form.dueDate;
+    const d = Number(form.dueDay) || 0;
+    if (d <= 0 || !mk) return "";
+    const dim = new Date(Number(mk.slice(0, 4)), Number(mk.slice(5, 7)), 0).getDate();
+    return mk + "-" + String(Math.min(d, dim)).padStart(2, "0");
+};
 function BillModal({ complete, accounts, defaultAccount, data, monthKey, onSave, onClose }) {
     const [form, setForm] = useState(data || { id: null, name: "", category: "casa", value: "", dueDay: 0, type: "variavel", repeatValue: false, note: "", status: "pendente", payMethod: "", payDate: "", accountId: defaultAccount || "" });
     return (React.createElement(Modal, { title: data ? "Editar despesa" : "Adicionar despesa", onClose: onClose },
@@ -1900,13 +1907,12 @@ function BillModal({ complete, accounts, defaultAccount, data, monthKey, onSave,
             React.createElement("input", { style: inputStyle, value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }), placeholder: "Ex: Condom\u00EDnio" })),
         React.createElement(Field, { label: "Categoria" },
             React.createElement(CategorySelect, { value: form.category, onChange: (v) => setForm({ ...form, category: v }) })),
-        React.createElement("div", { className: "mm-grid mm-grid-2", style: { gap: 12 } },
-            React.createElement(Field, { label: "Valor (R$)" },
-                React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }), placeholder: "0,00" })),
-            React.createElement(Field, { label: "Dia do vencimento (0 = sem vencimento)" },
-                React.createElement(IntField, { min: 0, max: 31, value: form.dueDay, onChange: (n) => setForm({ ...form, dueDay: n, dueDate: "" }) }))),
-        React.createElement(Field, { label: "Ou escolha a data do vencimento (pode ser de outro m\u00EAs)" },
-            React.createElement("input", { style: inputStyle, type: "date", value: form.dueDate || (Number(form.dueDay) > 0 && monthKey ? monthKey + "-" + String(form.dueDay).padStart(2, "0") : ""), onChange: (e) => { const v = e.target.value; setForm({ ...form, dueDate: v, dueDay: v ? Number(v.slice(8, 10)) : 0 }); } })),
+        React.createElement(Field, { label: "Valor (R$)" },
+            React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }), placeholder: "0,00" })),
+        React.createElement("div", null,
+            React.createElement(Field, { label: "Vencimento (deixe em branco se n\u00E3o tem)" },
+                React.createElement("input", { style: inputStyle, type: "date", value: dueVal(form, monthKey), onChange: (ev) => { const v = ev.target.value; setForm({ ...form, dueDate: v, dueDay: v ? Number(v.slice(8, 10)) : 0 }); } }),
+                dueVal(form, monthKey) && React.createElement("button", { type: "button", onClick: (ev) => { ev.preventDefault(); setForm({ ...form, dueDate: "", dueDay: 0 }); }, style: { border: "none", background: "none", color: COLORS.terracotaDark, fontWeight: 600, fontSize: 13, cursor: "pointer", padding: "8px 0 0" } }, "Sem vencimento"))),
         React.createElement(Field, { label: "Situação" },
             React.createElement("div", { style: { display: "flex", gap: 8 } }, [["pendente", "Pendente"], ["paga", "Paga"]].map(([k, l]) => {
                 const on = (form.status === "paga") === (k === "paga");

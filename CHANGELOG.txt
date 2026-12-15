@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.17.1
+- Despesa: os dois campos de vencimento viraram um só, "Vencimento", com data. Em branco = sem vencimento (ex.: mercado). Ao tocar, o calendário abre no mês atual e você troca de mês se precisar; o botão "Sem vencimento" limpa a data.
+- A data de vencimento (e o mês em que a despesa fica) é independente da data do pagamento, que pode ser em qualquer dia.
 v1.17.0
 - Botão flutuante redondo com + no canto da tela: abre "Adicionar despesa" e "Adicionar receita", de qualquer aba.
 - Despesa: além do dia do vencimento, dá para escolher a data completa. Se a data for de outro mês, a despesa vai para aquele mês.
