@@ -1,5 +1,10 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.17.0
+- Botão flutuante redondo com + no canto da tela: abre "Adicionar despesa" e "Adicionar receita", de qualquer aba.
+- Despesa: além do dia do vencimento, dá para escolher a data completa. Se a data for de outro mês, a despesa vai para aquele mês.
+- Pesquisa de Despesas e Receitas também encontra pelo valor (ex.: 1200, 1.200,50 ou R$ 50).
+- Tour: novidades da versão.
 v1.16.0
 - Olho no topo (ao lado das setas do mês): oculta e mostra todos os valores da tela. A escolha fica guardada.
 - Despesas: o dia do vencimento agora nasce em 0 (= sem vencimento), ideal para compras como o mercado. Sem vencimento não fica "vencida" e não entra em "Próximos vencimentos".
