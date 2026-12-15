@@ -1,5 +1,9 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.20.0
+- Despesa com forma de pagamento "Cartão de crédito" (com o cartão cadastrado) agora aparece na aba Cartão, na lista de compras do mês, e soma na fatura do mês. Não conta duas vezes: sai do total de despesas avulsas, do "Já pago" e das saídas de caixa; o dinheiro sai quando a fatura é paga.
+- Na aba Despesas a linha fica marcada como "Na fatura" (sem o check de pago). Na janela da despesa há um aviso ao escolher Cartão de crédito.
+- Planejamento, gráficos e Resumo usam o mesmo critério (a despesa no cartão entra via fatura).
 v1.19.0
 - Aba Cartão reorganizada: cadastro do cartão, resumo da fatura do mês (valor, vencimento, situação), botão "Pagar fatura", resumos (próximas parcelas, limite disponível e total) e a lista de compras com "Adicionar compra".
 - Pagar fatura abre uma janela como a das despesas: data do pagamento, forma de pagamento e conta (modo completo). Também dá para ver os dados do pagamento e desfazer.

@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.19.0";
+const VERSION = "1.20.0";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -584,6 +584,12 @@ function billStatus(bill, monthKey) {
         return "vencida";
     return "pendente";
 }
+/* despesa com forma de pagamento "Cartao de credito" (e cartao cadastrado) entra na fatura do mes: nao conta como despesa avulsa nem como saida de caixa */
+const cardOnState = (state) => ((state.cardConfig && state.cardConfig.name) || "").trim().length > 0;
+const isCardBill = (b, on) => !!on && b.payMethod === "credito";
+const billsNC = (m, on) => ((m && m.bills) || []).filter((b) => !isCardBill(b, on));
+const cardBillsSum = (m, on) => ((m && m.bills) || []).filter((b) => isCardBill(b, on)).reduce((s, b) => s + (Number(b.value) || 0), 0);
+const invoiceFor = (state, k) => (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, k); return s + (x ? x.value : 0); }, 0) + cardBillsSum(state.months[k], cardOnState(state));
 function getInstallment(purchase, monthKey) {
     const idx = monthDiff(purchase.firstMonth, monthKey);
     if (idx < 0 || idx >= purchase.installments)
@@ -785,9 +791,9 @@ function cashEvents(state) {
     Object.keys(state.months).forEach((mk) => {
         const m = state.months[mk] || {};
         (m.incomes || []).forEach((i) => { if (i.status === "recebida") out.push({ k: ek(i.recDate, mk), mk, kind: "in", item: i }); });
-        (m.bills || []).forEach((b) => { if (b.status === "paga") out.push({ k: ek(b.payDate, mk), mk, kind: "out", item: b }); });
+        (m.bills || []).forEach((b) => { if (b.status === "paga" && !isCardBill(b, hasCardCfg)) out.push({ k: ek(b.payDate, mk), mk, kind: "out", item: b }); });
         if (hasCardCfg && m.cardInvoiceStatus === "paga") {
-            const inv = (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, mk); return s + (x ? x.value : 0); }, 0);
+            const inv = invoiceFor(state, mk);
             if (inv > 0) out.push({ k: ek(m.cardInvoicePayDate, mk), mk, kind: "out", inv: true, item: { name: "Fatura " + state.cardConfig.name, value: inv, accountId: m.cardInvoiceAccountId, payDate: m.cardInvoicePayDate, payMethod: m.cardInvoicePayMethod } });
         }
     });
@@ -1187,6 +1193,7 @@ const TOUR_HOW = [
     { title: "Cart\u00e3o, Planejamento e backup", text: "Cart\u00e3o controla compras e parcelas. Planejamento guarda metas e or\u00e7amentos por categoria. Em Ajustes fica o backup: baixe de vez em quando para n\u00e3o perder seus dados. Voc\u00ea pode rever este tour em Ajustes." },
 ];
 const TOUR_NEWS = [
+    { v: "1.20.0", title: "Novidade: despesa no cart\u00e3o vai para a fatura", text: "Ao adicionar uma despesa com forma de pagamento Cart\u00e3o de cr\u00e9dito, ela passa a aparecer na aba Cart\u00e3o e a somar na fatura do m\u00eas, sem contar duas vezes. Na aba Despesas ela fica marcada como Na fatura." },
     { v: "1.19.0", title: "Novidade: Cart\u00e3o reorganizado", text: "Na aba Cart\u00e3o ficam o cadastro, as compras e o resumo da fatura do m\u00eas, com o bot\u00e3o Pagar fatura. O pagamento pede data, forma e conta, como nas despesas. Na aba Despesas a fatura aparece como pendente com o valor e, depois de paga, como paga." },
     { v: "1.18.0", title: "Novidade: saldos pela data do pagamento", text: "Extrato, Carteira e Saldo m\u00eas a m\u00eas agora contam cada pagamento e recebimento no m\u00eas em que aconteceu. Uma despesa de dezembro paga em novembro sai do saldo de novembro." },
     { v: "1.17.0", title: "Novidade: bot\u00e3o + flutuante", text: "O bot\u00e3o redondo com + no canto da tela abre as op\u00e7\u00f5es Adicionar despesa e Adicionar receita, de qualquer aba." },
@@ -1287,19 +1294,16 @@ function App() {
     const invoiceForMonth = useMemo(() => {
         if (!state)
             return 0;
-        return state.cardPurchases.reduce((sum, p) => {
-            const inst = getInstallment(p, monthKey);
-            return sum + (inst ? inst.value : 0);
-        }, 0);
+        return invoiceFor(state, monthKey);
     }, [state, monthKey]);
     const hasCard = ((_c = (_b = state === null || state === void 0 ? void 0 : state.cardConfig) === null || _b === void 0 ? void 0 : _b.name) === null || _c === void 0 ? void 0 : _c.trim().length) > 0;
     const totals = useMemo(() => {
         if (!month)
             return null;
         const totalReceitas = month.incomes.reduce((s, i) => s + (Number(i.value) || 0), 0);
-        const billsTotal = month.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const billsTotal = billsNC(month, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
         const totalContas = billsTotal + (hasCard ? invoiceForMonth : 0);
-        const billsPaid = month.bills.filter((b) => b.status === "paga").reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const billsPaid = billsNC(month, hasCard).filter((b) => b.status === "paga").reduce((s, b) => s + (Number(b.value) || 0), 0);
         const jaPago = billsPaid + (hasCard && month.cardInvoiceStatus === "paga" ? invoiceForMonth : 0);
         const faltaPagar = totalContas - jaPago;
         const saldoLivre = totalReceitas - totalContas;
@@ -1312,18 +1316,15 @@ function App() {
         const pm = (_a = state === null || state === void 0 ? void 0 : state.months) === null || _a === void 0 ? void 0 : _a[prevMonthKey];
         if (!pm)
             return null;
-        const billsTotal = pm.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
-        const prevInvoice = state.cardPurchases.reduce((s, p) => {
-            const inst = getInstallment(p, prevMonthKey);
-            return s + (inst ? inst.value : 0);
-        }, 0);
+        const billsTotal = billsNC(pm, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const prevInvoice = invoiceFor(state, prevMonthKey);
         return billsTotal + (hasCard ? prevInvoice : 0);
     }, [state, prevMonthKey, hasCard]);
     const categoryBreakdown = useMemo(() => {
         if (!month)
             return [];
         const map = {};
-        month.bills.forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
+        billsNC(month, hasCard).forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
         return ALL_CATS.map((c) => ({ ...c, value: map[c.key] || 0 })).filter((c) => c.value > 0)
             .sort((a, b) => b.value - a.value);
     }, [month, state && state.customCategories]);
@@ -1334,15 +1335,15 @@ function App() {
         const last = keys.slice(-6);
         return last.map((k) => {
             const m = state.months[k];
-            const billsTotal = m.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
-            const inv = state.cardPurchases.reduce((s, p) => { const i = getInstallment(p, k); return s + (i ? i.value : 0); }, 0);
+            const billsTotal = billsNC(m, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
+            const inv = invoiceFor(state, k);
             return { mes: monthLabel(k).split(" ")[0].slice(0, 3), total: Math.round(billsTotal + (hasCard ? inv : 0)) };
         });
     }, [state, monthKey, hasCard]);
     const proximosVencimentos = useMemo(() => {
         if (!month)
             return [];
-        const items = month.bills
+        const items = billsNC(month, hasCard)
             .filter((b) => b.status !== "paga")
             .filter((b) => Number(b.dueDay) !== 0).map((b) => ({ id: b.id, name: b.name, dueDay: b.dueDay, value: b.value }));
         if (hasCard && month.cardInvoiceStatus !== "paga" && invoiceForMonth > 0) {
@@ -1592,10 +1593,10 @@ function App() {
             tab === "receitas" && (React.createElement(Receitas, { accountName: accountName, month: month, monthKey: monthKey, onAdd: () => setModal({ type: "income", data: null }), onEdit: (i) => setModal({ type: "income", data: i }), onDelete: deleteIncome, onToggle: toggleIncomeReceived })),
             tab === "carteira" && complete && (React.createElement(Carteira, { state: state, monthKey: monthKey, onAddAccount: () => setModal({ type: "account", data: null }), onEditAccount: (a) => setModal({ type: "account", data: a }), onToggleAccount: toggleAccount, onDeleteAccount: deleteAccount, onAddTransfer: () => setModal({ type: "transfer", data: null }), onEditTransfer: (t) => setModal({ type: "transfer", data: t }), onDeleteTransfer: deleteTransfer, onAssign: assignUnassigned })),
             tab === "extrato" && complete && React.createElement(Extrato, { state: state, monthKey: monthKey, onAddTransfer: () => setModal({ type: "transfer", data: null }), onAddAccount: () => setModal({ type: "account", data: null }), onChooseMode: () => setModeOpen(true), onEditEntry: (en) => setModal({ type: en.kind === "bill" ? "bill" : en.kind === "income" ? "income" : "transfer", data: en.item, mk: en.mk }), onGoCard: () => setTab("cartao") }),
-            tab === "cartao" && (React.createElement(Cartao, { invoicePay: { payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, accountName: accountName, onPayInvoice: () => setModal({ type: "invoicePay" }), onUndoInvoice: undoInvoice, complete: complete, accounts: state.accounts, invoiceAccountId: month.cardInvoiceAccountId || "", onInvoiceAccount: setInvoiceAccount, cardConfig: state.cardConfig, purchases: state.cardPurchases, monthKey: monthKey, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, onEditConfig: () => setModal({ type: "cardConfig", data: state.cardConfig }), onAddPurchase: () => setModal({ type: "purchase", data: null }), onEditPurchase: (p) => setModal({ type: "purchase", data: p }), onDeletePurchase: deletePurchase })),
-            tab === "planejamento" && (React.createElement(Planejamento, { onToggleActive: toggleCategoryActive, onSaveCategory: saveCategory, onDeleteCategory: deleteCategory, month: month, monthKey: monthKey, totals: totals, goals: state.goals, onSaveBudget: saveBudget, onAddGoal: () => setModal({ type: "goal", data: null }), onEditGoal: (g) => setModal({ type: "goal", data: g }), onDeleteGoal: deleteGoal, onContributeGoal: contributeGoal })),
+            tab === "cartao" && (React.createElement(Cartao, { cardBills: month.bills.filter((b) => isCardBill(b, hasCard)), onEditBill: (b) => setModal({ type: "bill", data: b }), invoicePay: { payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, accountName: accountName, onPayInvoice: () => setModal({ type: "invoicePay" }), onUndoInvoice: undoInvoice, complete: complete, accounts: state.accounts, invoiceAccountId: month.cardInvoiceAccountId || "", onInvoiceAccount: setInvoiceAccount, cardConfig: state.cardConfig, purchases: state.cardPurchases, monthKey: monthKey, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, onEditConfig: () => setModal({ type: "cardConfig", data: state.cardConfig }), onAddPurchase: () => setModal({ type: "purchase", data: null }), onEditPurchase: (p) => setModal({ type: "purchase", data: p }), onDeletePurchase: deletePurchase })),
+            tab === "planejamento" && (React.createElement(Planejamento, { hasCard: hasCard, onToggleActive: toggleCategoryActive, onSaveCategory: saveCategory, onDeleteCategory: deleteCategory, month: month, monthKey: monthKey, totals: totals, goals: state.goals, onSaveBudget: saveBudget, onAddGoal: () => setModal({ type: "goal", data: null }), onEditGoal: (g) => setModal({ type: "goal", data: g }), onDeleteGoal: deleteGoal, onContributeGoal: contributeGoal })),
             tab === "ajustes" && (React.createElement(Ajustes, { onTour: () => setTour([...TOUR_HOW, ...TOUR_NEWS]), onOpenMode: () => setModeOpen(true), onSettings: changeSettings, state: state, monthKey: monthKey, installEvt: installEvt, onInstall: doInstall, onRestore: restoreBackup, onClearMonth: () => setConfirm({ text: `Apagar todos os registros de ${monthLabel(monthKey)}? Esta ação não pode ser desfeita.`, onYes: clearMonth }) }))),
-        (modal === null || modal === void 0 ? void 0 : modal.type) === "bill" && (React.createElement(BillModal, { monthKey: modal.mk || monthKey, complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveBill, onClose: () => setModal(null) })),
+        (modal === null || modal === void 0 ? void 0 : modal.type) === "bill" && (React.createElement(BillModal, { monthKey: modal.mk || monthKey, cardOn: hasCard, complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveBill, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "income" && (React.createElement(IncomeModal, { complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveIncome, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "invoicePay" && (React.createElement(InvoicePayModal, { complete: complete, accounts: state.accounts, defaultAccount: month.cardInvoiceAccountId || defaultAccount, cardName: state.cardConfig.name, monthKey: monthKey, value: invoiceForMonth, data: { status: month.cardInvoiceStatus, payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, onSave: payInvoice, onUndo: undoInvoice, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "cardConfig" && (React.createElement(CardConfigModal, { data: modal.data, onSave: saveCardConfig, onClose: () => setModal(null) })),
@@ -1619,12 +1620,12 @@ const CAT_COLORS = { carro: "#2F6FDE", seguro: "#6FA9B3", energia: "#E0A41E", ag
 const INCOME_COLORS = ["#1F6B66", "#3FA796", "#6FA9B3", "#2F6FDE", "#E0A41E", "#7C5CD6", "#B65D9E", "#8E9AAF"];
 function monthSummary(state, key, hasCard) {
     const m = state.months[key];
-    const bills = m ? m.bills : [];
+    const bills = m ? billsNC(m, hasCard) : [];
     const incomes = m ? m.incomes : [];
     const catMap = {};
     bills.forEach((b) => { catMap[b.category] = (catMap[b.category] || 0) + (Number(b.value) || 0); });
     const expenseSlices = ALL_CATS.map((c, idx) => ({ key: c.key, label: c.label, value: catMap[c.key] || 0, color: CAT_COLORS[c.key] || EXTRA_COLORS[idx % EXTRA_COLORS.length] })).filter((x) => x.value > 0);
-    const invoice = hasCard ? (state.cardPurchases || []).reduce((acc, p) => { const i = getInstallment(p, key); return acc + (i ? i.value : 0); }, 0) : 0;
+    const invoice = hasCard ? invoiceFor(state, key) : 0;
     if (invoice > 0) expenseSlices.push({ key: "cartao", label: (state.cardConfig.name || "").trim() || "Cartão de crédito", value: invoice, color: CAT_COLORS.cartao });
     expenseSlices.sort((a, b) => b.value - a.value);
     const incMap = {};
@@ -1841,12 +1842,12 @@ const chipBtn = (k, l, cur, set) => React.createElement("button", { key: k, onCl
 
 function Contas({ accountName, month, monthKey, filter, setFilter, hasCard, cardName, invoiceForMonth, invoiceStatus, invoicePay, cardDueDay, onPayInvoice, onUndoInvoice, onAdd, onEdit, onDelete, onTogglePaid, canCopy, onCopyPrev }) {
     const [q, setQ] = useState(""), [cat, setCat] = useState(""), [acc, setAcc] = useState(""), [kind, setKind] = useState(""), [order, setOrder] = useState("data");
-    const baseRows = month.bills.map((b) => ({ ...b, computed: billStatus(b, monthKey) }));
+    const baseRows = month.bills.map((b) => ({ ...b, computed: isCardBill(b, hasCard) ? "cartao" : billStatus(b, monthKey) }));
     const invRow = hasCard && (invoiceForMonth > 0 || invoiceStatus === "paga") ? { id: "__invoice", inv: true, name: "Fatura " + cardName, category: "cartao", value: invoiceForMonth, dueDay: Number(cardDueDay) || 0, type: "variavel", status: invoiceStatus === "paga" ? "paga" : "pendente", payDate: (invoicePay && invoicePay.payDate) || "", payMethod: (invoicePay && invoicePay.payMethod) || "", accountId: (invoicePay && invoicePay.accountId) || "" } : null;
     if (invRow) invRow.computed = billStatus(invRow, monthKey);
     const rows = invRow ? [...baseRows, invRow] : baseRows;
     const nq = normTxt(q.trim());
-    const match = (b) => (filter === "todas" ? true : filter === "pendentes" ? b.computed !== "paga" : filter === "vencidas" ? b.computed === "vencida" : b.computed === "paga")
+    const match = (b) => (filter === "todas" ? true : filter === "pendentes" ? (b.computed !== "paga" && b.computed !== "cartao") : filter === "vencidas" ? b.computed === "vencida" : b.computed === "paga")
         && (!cat || b.category === cat) && (!acc || (acc === "__none" ? !b.accountId : b.accountId === acc)) && (!kind || b.type === kind)
         && matchQ(nq, [b.name, catInfo(b.category).label, b.note, PAY_METHODS[b.payMethod], accountName && b.accountId ? accountName(b.accountId) : "", b.type === "fixa" ? "fixa" : "variavel"], b.value);
     const filtered = sortRows(rows.filter(match), order, (b) => dateNum(effBillDate(b, monthKey)), (b) => Number(b.value) || 0, (b) => b.name);
@@ -1889,8 +1890,8 @@ function Contas({ accountName, month, monthKey, filter, setFilter, hasCard, card
                                 b.repeatValue && React.createElement("span", { style: { color: COLORS.verdeEscuro, fontWeight: 600 } }, " \u00B7 repete valor")))),
                     React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginLeft: "auto", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "100%" } },
                         React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: dz(b.value, COLORS.despesa) } }, fmtNeg(b.value)),
-                        React.createElement(Pill, { tone: tone }, b.computed === "paga" ? "Paga" : b.computed === "vencida" ? "Vencida" : "Pendente"),
-                        React.createElement(IconButton, { onClick: () => (b.inv ? (b.computed === "paga" ? onUndoInvoice() : onPayInvoice()) : onTogglePaid(b.id)), title: b.inv ? (b.computed === "paga" ? "Desfazer pagamento" : "Pagar fatura") : "Marcar paga/pendente" },
+                        React.createElement(Pill, { tone: tone }, b.computed === "cartao" ? "Na fatura" : b.computed === "paga" ? "Paga" : b.computed === "vencida" ? "Vencida" : "Pendente"),
+                        b.computed !== "cartao" && React.createElement(IconButton, { onClick: () => (b.inv ? (b.computed === "paga" ? onUndoInvoice() : onPayInvoice()) : onTogglePaid(b.id)), title: b.inv ? (b.computed === "paga" ? "Desfazer pagamento" : "Pagar fatura") : "Marcar paga/pendente" },
                             React.createElement(Check, { size: 17 })),
                         React.createElement(IconButton, { onClick: () => (b.inv ? onPayInvoice() : onEdit(b)), title: b.inv ? "Dados do pagamento" : "Editar" },
                             React.createElement(Pencil, { size: 16 })),
@@ -1906,7 +1907,7 @@ const dueVal = (form, mk) => {
     const dim = new Date(Number(mk.slice(0, 4)), Number(mk.slice(5, 7)), 0).getDate();
     return mk + "-" + String(Math.min(d, dim)).padStart(2, "0");
 };
-function BillModal({ complete, accounts, defaultAccount, data, monthKey, onSave, onClose }) {
+function BillModal({ complete, accounts, defaultAccount, data, monthKey, cardOn, onSave, onClose }) {
     const [form, setForm] = useState(data || { id: null, name: "", category: "casa", value: "", dueDay: 0, type: "variavel", repeatValue: false, note: "", status: "pendente", payMethod: "", payDate: "", accountId: defaultAccount || "" });
     return (React.createElement(Modal, { title: data ? "Editar despesa" : "Adicionar despesa", onClose: onClose },
         React.createElement(Field, { label: "Nome" },
@@ -1931,7 +1932,8 @@ function BillModal({ complete, accounts, defaultAccount, data, monthKey, onSave,
             React.createElement(Field, { label: "Forma de pagamento" },
                 React.createElement("select", { style: inputStyle, value: form.payMethod || "", onChange: (e) => setForm({ ...form, payMethod: e.target.value }) },
                     React.createElement("option", { value: "" }, "Não definida"),
-                    Object.entries(PAY_METHODS).map(([k, v]) => React.createElement("option", { key: k, value: k }, v)))),
+                    Object.entries(PAY_METHODS).map(([k, v]) => React.createElement("option", { key: k, value: k }, v))),
+                form.payMethod === "credito" && React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 6, lineHeight: 1.45 } }, cardOn ? "Entra na fatura do cart\u00E3o deste m\u00EAs (aba Cart\u00E3o) e \u00E9 paga junto com a fatura. N\u00E3o conta duas vezes." : "Cadastre o cart\u00E3o na aba Cart\u00E3o para somar esta despesa na fatura.")),
             form.status === "paga" ? React.createElement(Field, { label: "Data do pagamento" },
                 React.createElement("input", { style: inputStyle, type: "date", value: form.payDate || "", onChange: (e) => setForm({ ...form, payDate: e.target.value }) })) : null),
         complete ? React.createElement(AccountSelectField, { label: "Paga com a conta", value: form.accountId, accounts: accounts, onChange: (v) => setForm({ ...form, accountId: v }) }) : null,
@@ -2064,7 +2066,7 @@ function InvoicePayModal({ complete, accounts, defaultAccount, cardName, monthKe
         React.createElement(PrimaryButton, { full: true, onClick: () => onSave({ ...f, payDate: f.payDate || todayStamp() }) }, paid ? "Salvar pagamento" : "Confirmar pagamento"),
         paid && React.createElement("div", { style: { marginTop: 10 } }, React.createElement(GhostButton, { onClick: onUndo }, "Desfazer pagamento"))));
 }
-function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, invoicePay, accountName, onPayInvoice, onUndoInvoice, cardConfig, purchases, monthKey, invoiceForMonth, invoiceStatus, onEditConfig, onAddPurchase, onEditPurchase, onDeletePurchase }) {
+function Cartao({ cardBills, onEditBill, complete, accounts, invoiceAccountId, onInvoiceAccount, invoicePay, accountName, onPayInvoice, onUndoInvoice, cardConfig, purchases, monthKey, invoiceForMonth, invoiceStatus, onEditConfig, onAddPurchase, onEditPurchase, onDeletePurchase }) {
     var _a;
     const proximas = useMemo(() => {
         let total = 0;
@@ -2128,7 +2130,19 @@ function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, invoic
             React.createElement(PrimaryButton, { onClick: onAddPurchase },
                 React.createElement(Plus, { size: 17 }),
                 " Adicionar compra")),
-        purchases.length === 0 ? (React.createElement(EmptyState, { icon: CreditCard, text: "Nenhuma compra cadastrada." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, purchases.map((p) => {
+        cardBills && cardBills.length > 0 && React.createElement("div", { className: "mm-grid", style: { gap: 10 } },
+            React.createElement("div", { style: { fontSize: 13, color: COLORS.textSec, marginTop: 4 } }, "Lan\u00E7adas na aba Despesas com forma de pagamento Cart\u00E3o de cr\u00E9dito (" + monthLabel(monthKey) + ")"),
+            cardBills.map((b) => { const Ic = catInfo(b.category).icon; return React.createElement(Card, { key: b.id, style: { padding: "14px 16px" } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12 } },
+                        React.createElement("div", { style: { width: 38, height: 38, borderRadius: 10, background: COLORS.bg, display: "flex", alignItems: "center", justifyContent: "center" } }, React.createElement(Ic, { size: 17, color: COLORS.terracotaDark })),
+                        React.createElement("div", null,
+                            React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, b.name),
+                            React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, catInfo(b.category).label, " \u00B7 1x \u00B7 da aba Despesas"))),
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" } },
+                        React.createElement("div", { style: { fontWeight: 700, fontSize: 15, color: dz(b.value, COLORS.despesa) } }, fmtNeg(b.value)),
+                        React.createElement(IconButton, { onClick: () => onEditBill(b), title: "Editar" }, React.createElement(Pencil, { size: 16 }))))); })),
+        purchases.length === 0 ? (React.createElement(EmptyState, { icon: CreditCard, text: "Nenhuma compra parcelada cadastrada." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, purchases.map((p) => {
             const inst = getInstallment(p, monthKey);
             const Icon = catInfo(p.category).icon;
             let statusLabel = "Concluída";
@@ -2215,16 +2229,16 @@ function CategoryModal({ data, onSave, onClose }) {
             })),
         React.createElement(PrimaryButton, { full: true, onClick: () => { if (label.trim() && !dup) onSave({ key: data.key, label: label.trim(), iconKey }); }, style: { opacity: label.trim() && !dup ? 1 : 0.5 } }, data.key ? "Salvar categoria" : "Adicionar categoria")));
 }
-function Planejamento({ onToggleActive, onSaveCategory, onDeleteCategory, month, monthKey, totals, goals, onSaveBudget, onAddGoal, onEditGoal, onDeleteGoal, onContributeGoal }) {
+function Planejamento({ hasCard, onToggleActive, onSaveCategory, onDeleteCategory, month, monthKey, totals, goals, onSaveBudget, onAddGoal, onEditGoal, onDeleteGoal, onContributeGoal }) {
     const spentByCategory = useMemo(() => {
         const map = {};
-        month.bills.forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
+        billsNC(month, hasCard).forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
         return map;
     }, [month]);
     const comprometimento = totals.totalReceitas > 0 ? (totals.totalContas / totals.totalReceitas) * 100 : 0;
-    const fixasTotal = month.bills.filter((b) => b.type === "fixa").reduce((s, b) => s + (Number(b.value) || 0), 0);
-    const variaveisTotal = month.bills.filter((b) => b.type === "variavel").reduce((s, b) => s + (Number(b.value) || 0), 0);
-    const contasVencidas = month.bills.filter((b) => billStatus(b, monthKey) === "vencida").length;
+    const fixasTotal = billsNC(month, hasCard).filter((b) => b.type === "fixa").reduce((s, b) => s + (Number(b.value) || 0), 0);
+    const variaveisTotal = billsNC(month, hasCard).filter((b) => b.type === "variavel").reduce((s, b) => s + (Number(b.value) || 0), 0);
+    const contasVencidas = billsNC(month, hasCard).filter((b) => billStatus(b, monthKey) === "vencida").length;
     const [budgetEdit, setBudgetEdit] = useState(null);
     const [catModal, setCatModal] = useState(null);
     const [catDelete, setCatDelete] = useState(null);
