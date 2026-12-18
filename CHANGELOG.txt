@@ -1,5 +1,8 @@
 ﻿MEU MÊS - HISTÓRICO DE VERSÕES
 
+v1.21.2
+- Investimento do mês agora conta os aportes: o que é recebido na conta de poupança/investimento E o que é transferido de uma conta comum para ela (menos os resgates, de volta para uma conta comum). Antes só contava receita lançada direto na conta.
+- Novo card "Saldo investido" na Visão geral (soma do saldo das contas fora das Receitas). Os dois cards aparecem sempre que existe uma conta com "Somar nas Receitas do mês" desligado.
 v1.21.1
 - Corrigido: na Visão geral, com o celular na horizontal (ou valores grandes), os cards ficavam mais largos que a tela e a página rolava para o lado. Agora os cards se ajustam: 3 por linha em telas médias, 5 em telas largas, e os números quebram em vez de empurrar a página.
 - O card "Investimento do mês" ganhou um título mais curto.

@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.21.1";
+const VERSION = "1.21.2";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -1200,7 +1200,7 @@ const TOUR_HOW = [
     { title: "Cart\u00e3o, Planejamento e backup", text: "Cart\u00e3o controla compras e parcelas. Planejamento guarda metas e or\u00e7amentos por categoria. Em Ajustes fica o backup: baixe de vez em quando para n\u00e3o perder seus dados. Voc\u00ea pode rever este tour em Ajustes." },
 ];
 const TOUR_NEWS = [
-    { v: "1.21.0", title: "Novidade: Investimento fora das Receitas", text: "Em Carteira, cada conta tem o bot\u00e3o Somar nas Receitas do m\u00eas. Desligue para poupan\u00e7a ou cofrinho: o que for recebido nessa conta aparece como Investimento e n\u00e3o entra em Receitas nem no Saldo livre. O Saldo livre agora fica em azul." },
+    { v: "1.21.0", title: "Novidade: Investimento fora das Receitas", text: "Aportes do m\u00eas (recebido ou transferido para a conta) e o saldo investido aparecem na Vis\u00e3o geral. Em Carteira, cada conta tem o bot\u00e3o Somar nas Receitas do m\u00eas. Desligue para poupan\u00e7a ou cofrinho: o que for recebido nessa conta aparece como Investimento e n\u00e3o entra em Receitas nem no Saldo livre. O Saldo livre agora fica em azul." },
     { v: "1.20.0", title: "Novidade: despesa no cart\u00e3o vai para a fatura", text: "Ao adicionar uma despesa com forma de pagamento Cart\u00e3o de cr\u00e9dito, ela passa a aparecer na aba Cart\u00e3o e a somar na fatura do m\u00eas, sem contar duas vezes. Na aba Despesas ela fica marcada como Na fatura." },
     { v: "1.19.0", title: "Novidade: Cart\u00e3o reorganizado", text: "Na aba Cart\u00e3o ficam o cadastro, as compras e o resumo da fatura do m\u00eas, com o bot\u00e3o Pagar fatura. O pagamento pede data, forma e conta, como nas despesas. Na aba Despesas a fatura aparece como pendente com o valor e, depois de paga, como paga." },
     { v: "1.18.0", title: "Novidade: saldos pela data do pagamento", text: "Extrato, Carteira e Saldo m\u00eas a m\u00eas agora contam cada pagamento e recebimento no m\u00eas em que aconteceu. Uma despesa de dezembro paga em novembro sai do saldo de novembro." },
@@ -1309,8 +1309,12 @@ function App() {
         if (!month)
             return null;
         const totalReceitas = month.incomes.filter((i) => !incIsInvest(state, i)).reduce((s, i) => s + (Number(i.value) || 0), 0);
-        const totalInvest = month.incomes.filter((i) => incIsInvest(state, i)).reduce((s, i) => s + (Number(i.value) || 0), 0);
-        const showInvest = isComplete(state) && (state.accounts || []).some((a) => a.inRevenue === false);
+        const invIds = isComplete(state) ? (state.accounts || []).filter((a) => a.inRevenue === false).map((a) => a.id) : [];
+        const showInvest = invIds.length > 0;
+        /* aportes do mes = receitas recebidas nessas contas + transferencias de contas comuns para elas - resgates (delas para contas comuns) */
+        const totalInvest = month.incomes.filter((i) => incIsInvest(state, i)).reduce((s, i) => s + (Number(i.value) || 0), 0)
+            + (showInvest ? (state.transfers || []).filter((t) => (t.date || "").slice(0, 7) === monthKey).reduce((s, t) => { const v = Number(t.value) || 0, a = invIds.includes(t.toId), b = invIds.includes(t.fromId); return s + (a && !b ? v : !a && b ? -v : 0); }, 0) : 0);
+        const saldoInvest = showInvest ? (() => { const L = ledgerFor(state, monthKey); return invIds.reduce((s, id) => s + ((L.at.close[id]) || 0), 0); })() : 0;
         const billsTotal = billsNC(month, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
         const totalContas = billsTotal + (hasCard ? invoiceForMonth : 0);
         const billsPaid = billsNC(month, hasCard).filter((b) => b.status === "paga").reduce((s, b) => s + (Number(b.value) || 0), 0);
@@ -1318,8 +1322,8 @@ function App() {
         const faltaPagar = totalContas - jaPago;
         const saldoLivre = totalReceitas - totalContas;
         const percentPago = totalContas > 0 ? (jaPago / totalContas) * 100 : 0;
-        return { totalReceitas, totalInvest, showInvest, totalContas, jaPago, faltaPagar, saldoLivre, percentPago };
-    }, [month, invoiceForMonth, hasCard, state && state.accounts, state && state.settings]);
+        return { totalReceitas, totalInvest, saldoInvest, showInvest, totalContas, jaPago, faltaPagar, saldoLivre, percentPago };
+    }, [month, invoiceForMonth, hasCard, monthKey, state && state.accounts, state && state.settings, state && state.transfers, state && state.months]);
     const prevMonthKey = shiftMonth(monthKey, -1);
     const prevTotals = useMemo(() => {
         var _a;
@@ -1748,7 +1752,9 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
             React.createElement(StatCard, { label: "Saldo livre", value: fmt(totals.saldoLivre), color: totals.saldoLivre >= 0 ? COLORS.terracota : COLORS.alerta }),
             React.createElement(StatCard, { label: "J\u00E1 pago", value: fmtNeg(totals.jaPago), color: dz(totals.jaPago, COLORS.despesa) }),
             React.createElement(StatCard, { label: "Falta pagar", value: fmtNeg(totals.faltaPagar), color: dz(totals.faltaPagar, COLORS.despesa) })),
-        (totals.showInvest || totals.totalInvest > 0) && React.createElement(StatCard, { label: "Investimento do m\u00EAs (fora das Receitas)", value: fmt(totals.totalInvest), color: COLORS.dourado }),
+        (totals.showInvest || totals.totalInvest > 0) && React.createElement("div", { className: "mm-grid mm-grid-2", style: { gap: 12 } },
+            React.createElement(StatCard, { label: "Investimento do m\u00EAs (aportes)", value: fmt(totals.totalInvest), color: COLORS.dourado }),
+            React.createElement(StatCard, { label: "Saldo investido", value: fmt(totals.saldoInvest), color: COLORS.dourado })),
         React.createElement(Card, null,
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 10, fontSize: 14.5 } },
                 React.createElement("span", { style: { fontWeight: 600 } }, "Progresso do m\u00EAs"),
