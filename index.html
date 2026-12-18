@@ -345,7 +345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 </script>
 <script>
 const { useState, useEffect, useMemo, useCallback } = React;
-const VERSION = "1.12.1";
+const VERSION = "1.21.1";
 const RECEIPT_METHODS = { pix: "PIX", transferencia: "Transferência", deposito: "Depósito em conta", dinheiro: "Dinheiro", boleto: "Boleto", cartao: "Cartão", cheque: "Cheque", outro: "Outro" };
 
 /* ---------- aviso de nova versão ---------- */
@@ -505,7 +505,7 @@ const COLORS = {
     bg: "#F4F8FA", card: "#FFFFFF", text: "#0F3D47", textSec: "#4F6F77",
     terracota: "#2F6FDE", terracotaDark: "#1B4DB3", bege: "#CFE0E6",
     salvia: "#6FA9B3", verdeEscuro: "#1F6B66", dourado: "#E0A41E",
-    alerta: "#C0443C", borda: "#DAE6EA",
+    alerta: "#C0443C", despesa: "#C95F58", zero: "#9BB0B6", borda: "#DAE6EA",
 };
 const CATEGORIES = [
     { key: "carro", label: "Carro", icon: Car },
@@ -529,7 +529,7 @@ function buildCats(custom) {
     const extra = (custom || []).map((c) => ({ key: c.key, label: c.label, icon: ICON_CHOICES[c.iconKey] || MoreHorizontal, iconKey: c.iconKey, custom: true }));
     return [...BASE_CATS.slice(0, -1), ...extra, BASE_CATS[BASE_CATS.length - 1]];
 }
-const catInfo = (key) => ALL_CATS.find((c) => c.key === key) || BASE_CATS[BASE_CATS.length - 1];
+const catInfo = (key) => ALL_CATS.find((c) => c.key === key) || (key === "cartao" ? { ...BASE_CATS[BASE_CATS.length - 1], key: "cartao", label: "Cart\u00e3o", icon: CreditCard } : BASE_CATS[BASE_CATS.length - 1]);
 const EXTRA_COLORS = ["#7C5CD6", "#B65D9E", "#3FA7D6", "#E0A41E", "#3FA796", "#F08A4B", "#8E9AAF", "#C0443C"];
 const DEFAULT_FIXED_BILLS = [
     { name: "Carro", category: "carro" },
@@ -540,7 +540,12 @@ const DEFAULT_FIXED_BILLS = [
     { name: "Mensalidade plano TV", category: "tv" },
 ];
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-const fmt = (v) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+let HIDE = false; /* olho: oculta os valores na tela */
+const MASK = "R$\u00A0\u2022\u2022\u2022\u2022";
+const fmt = (v) => (HIDE ? MASK : (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+const DASH = "R$ -";
+const tint = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c || ""); if (!m) return c; const n = parseInt(m[1], 16); const mix = (v) => Math.round(v + (255 - v) * 0.55); return "rgb(" + mix(n >> 16) + "," + mix((n >> 8) & 255) + "," + mix(n & 255) + ")"; };
+const fmtD = (v) => (HIDE ? MASK : Math.abs(Number(v) || 0) < 0.005 ? DASH : fmt(v));
 const pct = (v) => `${(Number(v) || 0).toFixed(1).replace(".0", "")}%`;
 const MONTH_NAMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 function monthLabel(key) {
@@ -564,6 +569,8 @@ function monthDiff(a, b) {
 function isOverdue(dueDay, monthKey, status) {
     if (status === "paga")
         return false;
+    if (dueDay !== undefined && dueDay !== null && dueDay !== "" && Number(dueDay) === 0)
+        return false; /* 0 = sem vencimento (ex.: compra no mercado) */
     const [y, m] = monthKey.split("-").map(Number);
     const due = new Date(y, m - 1, dueDay || 1);
     const today = new Date();
@@ -577,6 +584,14 @@ function billStatus(bill, monthKey) {
         return "vencida";
     return "pendente";
 }
+/* despesa com forma de pagamento "Cartao de credito" (e cartao cadastrado) entra na fatura do mes: nao conta como despesa avulsa nem como saida de caixa */
+const cardOnState = (state) => ((state.cardConfig && state.cardConfig.name) || "").trim().length > 0;
+const isCardBill = (b, on) => !!on && b.payMethod === "credito";
+const billsNC = (m, on) => ((m && m.bills) || []).filter((b) => !isCardBill(b, on));
+const cardBillsSum = (m, on) => ((m && m.bills) || []).filter((b) => isCardBill(b, on)).reduce((s, b) => s + (Number(b.value) || 0), 0);
+const invoiceFor = (state, k) => (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, k); return s + (x ? x.value : 0); }, 0) + cardBillsSum(state.months[k], cardOnState(state));
+/* conta com "Somar nas Receitas" desligado (poupanca, cofrinho, investimento): o que e recebido nela vira Investimento, fora de Receitas e do Saldo livre */
+const incIsInvest = (state, i) => isComplete(state) && !!i.accountId && (state.accounts || []).some((a) => a.id === i.accountId && a.inRevenue === false);
 function getInstallment(purchase, monthKey) {
     const idx = monthDiff(purchase.firstMonth, monthKey);
     if (idx < 0 || idx >= purchase.installments)
@@ -674,14 +689,54 @@ const inputStyle = {
     fontSize: 15, color: COLORS.text, background: "#FAFCFD", outline: "none", boxSizing: "border-box",
     fontFamily: "inherit",
 };
+/* trava a rolagem da tela de fundo enquanto houver uma janela aberta (celular) */
+function useScrollLock() {
+    useEffect(() => {
+        const w = window, bd = document.body;
+        w.__mmLocks = (w.__mmLocks || 0) + 1;
+        if (w.__mmLocks === 1) {
+            w.__mmY = w.scrollY || 0;
+            bd.style.position = "fixed"; bd.style.top = -w.__mmY + "px"; bd.style.left = "0"; bd.style.right = "0"; bd.style.width = "100%";
+        }
+        return () => {
+            w.__mmLocks--;
+            if (w.__mmLocks === 0) {
+                bd.style.position = ""; bd.style.top = ""; bd.style.left = ""; bd.style.right = ""; bd.style.width = "";
+                w.scrollTo(0, w.__mmY || 0);
+            }
+        };
+    }, []);
+}
+/* campo numerico inteiro: ao tocar, limpa e mostra o valor atual como sugestao; se ficar vazio, volta ao valor anterior */
+function IntField({ value, onChange, min, max, step }) {
+    const [txt, setTxt] = useState(String(value == null ? "" : value));
+    const [focus, setFocus] = useState(false);
+    useEffect(() => { if (!focus) setTxt(String(value == null ? "" : value)); }, [value, focus]);
+    return React.createElement("input", {
+        style: inputStyle, type: "number", inputMode: step ? "decimal" : "numeric", step: step, min: min, max: max,
+        value: txt, placeholder: String(value == null ? "" : value),
+        onFocus: () => { setFocus(true); setTxt(""); },
+        onChange: (e) => { setTxt(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && isFinite(n)) onChange(n); },
+        onBlur: () => {
+            setFocus(false);
+            if (txt === "") { setTxt(String(value == null ? "" : value)); return; }
+            let n = Number(txt);
+            if (!isFinite(n)) { setTxt(String(value)); return; }
+            if (min != null && n < Number(min)) n = Number(min);
+            if (max != null && n > Number(max)) n = Number(max);
+            setTxt(String(n)); onChange(n);
+        },
+    });
+}
 function Modal({ title, onClose, children, wide }) {
+    useScrollLock();
     return (React.createElement("div", { style: {
             position: "fixed", inset: 0, background: "rgba(15,61,71,0.35)", zIndex: 100,
-            display: "flex", alignItems: "flex-end", justifyContent: "center",
+            display: "flex", alignItems: "flex-end", justifyContent: "center", overscrollBehavior: "contain", touchAction: "none",
         }, onClick: onClose },
         React.createElement("div", { onClick: (e) => e.stopPropagation(), style: {
                 background: COLORS.bg, borderRadius: "22px 22px 0 0", padding: "22px 22px 28px",
-                width: "100%", maxWidth: wide ? 640 : 480, maxHeight: "88vh", overflowY: "auto",
+                width: "100%", maxWidth: wide ? 640 : 480, maxHeight: "88vh", overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y", WebkitOverflowScrolling: "touch",
                 boxShadow: "0 -8px 40px rgba(0,0,0,0.2)",
             } },
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 } },
@@ -730,11 +785,29 @@ function accountUsage(state, id) {
 }
 /* Saldo mês a mês: o saldo final de um mês é o saldo que "vem" para o seguinte.
    Conta como dinheiro que entrou/saiu: receitas RECEBIDAS e contas PAGAS (no mês a que pertencem), fatura do cartão paga e transferências (pela data). */
+/* pagamentos e recebimentos contam no mes da DATA em que aconteceram (nao no mes em que a despesa/receita esta cadastrada) */
+function cashEvents(state) {
+    const out = [];
+    const hasCardCfg = ((state.cardConfig && state.cardConfig.name) || "").trim().length > 0;
+    const ek = (d, mk) => (typeof d === "string" && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 7) : mk);
+    Object.keys(state.months).forEach((mk) => {
+        const m = state.months[mk] || {};
+        (m.incomes || []).forEach((i) => { if (i.status === "recebida") out.push({ k: ek(i.recDate, mk), mk, kind: "in", item: i }); });
+        (m.bills || []).forEach((b) => { if (b.status === "paga" && !isCardBill(b, hasCardCfg)) out.push({ k: ek(b.payDate, mk), mk, kind: "out", item: b }); });
+        if (hasCardCfg && m.cardInvoiceStatus === "paga") {
+            const inv = invoiceFor(state, mk);
+            if (inv > 0) out.push({ k: ek(m.cardInvoicePayDate, mk), mk, kind: "out", inv: true, item: { name: "Fatura " + state.cardConfig.name, value: inv, accountId: m.cardInvoiceAccountId, payDate: m.cardInvoicePayDate, payMethod: m.cardInvoicePayMethod } });
+        }
+    });
+    return out;
+}
+const eventsByKey = (evs) => { const o = {}; evs.forEach((e) => { (o[e.k] = o[e.k] || []).push(e); }); return o; };
 function ledgerFor(state, upToKey) {
     const complete = isComplete(state);
     const ids = complete ? [NO_ACCOUNT, ...state.accounts.map((a) => a.id)] : [NO_ACCOUNT];
     const zero = () => { const o = {}; ids.forEach((id) => { o[id] = 0; }); return o; };
-    const keys = [...Object.keys(state.months), ...(complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [])].filter(Boolean).sort();
+    const evs = cashEvents(state), evBy = eventsByKey(evs);
+    const keys = [...Object.keys(state.months), ...evs.map((e) => e.k), ...(complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [])].filter(Boolean).sort();
     const opening = zero();
     if (complete) state.accounts.forEach((a) => { opening[a.id] = Number(a.initial) || 0; });
     else opening[NO_ACCOUNT] = Number(state.settings.initialBalance) || 0;
@@ -746,14 +819,7 @@ function ledgerFor(state, upToKey) {
             const m = state.months[k];
             const inflow = zero(), outflow = zero(), tin = zero(), tout = zero();
             const acc = (id) => (ids.includes(id || NO_ACCOUNT) ? (id || NO_ACCOUNT) : NO_ACCOUNT);
-            if (m) {
-                (m.incomes || []).forEach((i) => { if (i.status === "recebida") inflow[acc(complete ? i.accountId : NO_ACCOUNT)] += Number(i.value) || 0; });
-                (m.bills || []).forEach((b) => { if (b.status === "paga") outflow[acc(complete ? b.accountId : NO_ACCOUNT)] += Number(b.value) || 0; });
-                if (hasCard && m.cardInvoiceStatus === "paga") {
-                    const inv = (state.cardPurchases || []).reduce((s, p) => { const x = getInstallment(p, k); return s + (x ? x.value : 0); }, 0);
-                    outflow[acc(complete ? m.cardInvoiceAccountId : NO_ACCOUNT)] += inv;
-                }
-            }
+            (evBy[k] || []).forEach((e) => { const v = Number(e.item.value) || 0, a = acc(complete ? e.item.accountId : NO_ACCOUNT); if (e.kind === "in") inflow[a] += v; else outflow[a] += v; });
             if (complete) state.transfers.forEach((t) => {
                 if ((t.date || "").slice(0, 7) === k) { const v = Number(t.value) || 0; tout[acc(t.fromId)] += v; tin[acc(t.toId)] += v; }
             });
@@ -767,7 +833,7 @@ function ledgerFor(state, upToKey) {
     return { ids, byKey, at, first: keys[0] || null };
 }
 function MoneyText({ v, strong }) {
-    return h("span", { style: { color: v < 0 ? COLORS.alerta : COLORS.text, fontWeight: strong ? 700 : 500 } }, fmt(v));
+    return h("span", { style: { color: v < 0 ? COLORS.alerta : (Math.abs(v) < 0.005 ? tint(COLORS.text) : COLORS.text), fontWeight: strong ? 700 : 500 } }, fmtD(v));
 }
 const modeBtn = (on) => ({ flex: 1, padding: "11px", borderRadius: 12, border: `1.5px solid ${on ? COLORS.terracota : COLORS.borda}`, background: on ? COLORS.terracota : "transparent", color: on ? "#fff" : COLORS.text, fontWeight: 600, cursor: "pointer" });
 
@@ -780,7 +846,7 @@ function ModeChooser({ current, onPick, onClose, first }) {
         h(PrimaryButton, { full: true, style: current === key ? { background: COLORS.borda, color: COLORS.text } : undefined, onClick: () => onPick(key) }, current === key ? "Continuar neste modo" : "Usar o modo " + title.toLowerCase()));
     return h(Modal, { title: first ? "Como você quer usar o Meu Mês?" : "Modo de uso", onClose: onClose },
         h("p", { style: { color: COLORS.textSec, fontSize: 14, marginTop: 0 } }, "Você pode trocar quando quiser em Ajustes. Seus dados são mantidos nos dois modos."),
-        opt("simples", "Simples", ["Contas, receitas, cartão, planejamento e metas, como sempre.", "Saldo de um mês para o outro, sem separar por conta.", "Ideal para quem só quer saber se sobrou ou faltou."]),
+        opt("simples", "Simples", ["Despesas, receitas, cartão, planejamento e metas, como sempre.", "Saldo de um mês para o outro, sem separar por conta.", "Ideal para quem só quer saber se sobrou ou faltou."]),
         opt("completo", "Completo", ["Tudo do modo simples, mais:", "Contas bancárias e dinheiro: escolha onde recebeu e de onde pagou.", "Transferências entre contas (ex.: banco → dinheiro).", "Saldo de cada conta e o total, mês a mês."]));
 }
 
@@ -789,47 +855,47 @@ function SaldoCard({ state, monthKey, month, totals, onOpenWallet }) {
     const complete = isComplete(state), at = L.at;
     const pendingIn = (month.incomes || []).filter((i) => i.status !== "recebida").reduce((s, i) => s + (Number(i.value) || 0), 0);
     const previsto = sumObj(at.close) + pendingIn - totals.faltaPagar;
-    const box = (label, value, color) => h("div", { style: { background: COLORS.bg, borderRadius: 12, padding: "10px 12px" } },
+    const box = (label, value, color, neg) => h("div", { style: { background: COLORS.bg, borderRadius: 12, padding: "10px 12px" } },
         h("div", { style: { fontSize: 12, color: COLORS.textSec, fontWeight: 600, marginBottom: 3 } }, label),
-        h("div", { style: { fontSize: 17, fontWeight: 700, color } }, fmt(value)));
-    const rows = complete ? L.ids.filter((id) => id !== NO_ACCOUNT || Math.abs(at.open[id]) + at.inflow[id] + at.outflow[id] + at.tin[id] + at.tout[id] > 0.004) : [];
+        h("div", { style: { fontSize: 17, fontWeight: 700, color: dz(value, color) } }, neg ? fmtNeg(value) : fmtD(value)));
+    const used = (id) => Math.abs(at.open[id]) + at.inflow[id] + at.outflow[id] + at.tin[id] + at.tout[id] > 0.004;
+    const rows = complete ? L.ids.filter((id) => (id === NO_ACCOUNT ? used(id) : ((state.accounts.find((x) => x.id === id) || {}).active !== false || used(id)))) : [NO_ACCOUNT];
+    const rowOf = (id) => { const tr = at.tin[id] - at.tout[id]; return { key: id || "none", cols: [complete ? ((state.accounts.find((x) => x.id === id) || {}).name || "Sem conta definida") : "Todas as contas", h(MoneyText, { v: at.open[id] }), h("span", { style: { color: dz(at.inflow[id], COLORS.verdeEscuro) } }, fmtD(at.inflow[id])), h("span", { style: { color: dz(at.outflow[id], COLORS.despesa) } }, fmtNeg(at.outflow[id])), h("span", { style: { color: COLORS.textSec } }, (tr > 0 ? "+" : "") + fmtD(tr)), h(MoneyText, { v: at.close[id], strong: true })] }; };
+    const tableRows = rows.map(rowOf);
+    if (rows.length > 1) tableRows.push({ key: "total", cols: [h("strong", null, "Total"), h(MoneyText, { v: sumObj(at.open), strong: true }), h("span", { style: { color: dz(sumObj(at.inflow), COLORS.verdeEscuro), fontWeight: 700 } }, fmtD(sumObj(at.inflow))), h("span", { style: { color: dz(sumObj(at.outflow), COLORS.despesa), fontWeight: 700 } }, fmtNeg(sumObj(at.outflow))), h("span", { style: { color: COLORS.textSec, fontWeight: 700 } }, fmtD(sumObj(at.tin) - sumObj(at.tout))), h(MoneyText, { v: sumObj(at.close), strong: true })] });
     return h(Card, null,
         h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 } },
             h("h3", { style: { ...sectionTitle, margin: 0 } }, "Saldo mês a mês"),
             complete && h(GhostButton, { onClick: onOpenWallet }, h(Landmark, { size: 15 }), " Contas e transferências")),
         h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10 } },
-            box("Veio do mês anterior", sumObj(at.open), sumObj(at.open) < 0 ? COLORS.alerta : COLORS.text),
+            box("Saldo anterior", sumObj(at.open), sumObj(at.open) < 0 ? COLORS.alerta : COLORS.text),
             box("Recebi no mês", sumObj(at.inflow), COLORS.verdeEscuro),
-            box("Paguei no mês", sumObj(at.outflow), COLORS.terracotaDark),
+            box("Paguei no mês", sumObj(at.outflow), COLORS.despesa, true),
             box("Saldo no fim do mês", sumObj(at.close), sumObj(at.close) < 0 ? COLORS.alerta : COLORS.verdeEscuro)),
         h("div", { style: { fontSize: 13, color: COLORS.textSec, marginTop: 10 } },
             "Se receber o que falta e pagar o que falta, o saldo previsto é ", h("strong", { style: { color: previsto < 0 ? COLORS.alerta : COLORS.text } }, fmt(previsto)), ". ",
             "Só conta o que está marcado como recebido/pago."),
-        complete && rows.length > 0 && h("div", { style: { marginTop: 12, overflowX: "auto" } },
-            h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5, minWidth: 430 } },
-                h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, ["Conta", "Veio", "Entradas", "Saídas", "Transf.", "Saldo"].map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
-                h("tbody", null, rows.map((id) => {
-                    const a = state.accounts.find((x) => x.id === id);
-                    const tr = at.tin[id] - at.tout[id];
-                    return h("tr", { key: id || "none", style: { borderTop: `1px solid ${COLORS.borda}` } },
-                        h("td", { style: { padding: "7px 6px", fontWeight: 600 } }, a ? a.name : "Sem conta definida"),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: at.open[id] })),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.verdeEscuro } }, fmt(at.inflow[id])),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.terracotaDark } }, fmt(at.outflow[id])),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.textSec } }, (tr > 0 ? "+" : "") + fmt(tr)),
-                        h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: at.close[id], strong: true })));
-                })))),
+        complete && h("div", { style: { marginTop: 12 } }, h(StackTable, {
+            head: ["Conta", "Saldo anterior", "Entradas", "Sa\u00eddas", "Transf.", "Saldo"],
+            rows: tableRows,
+        })),
+        complete && state.accounts.length === 0 && h("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 8 } }, "Cadastre suas contas na aba Carteira para ver uma linha para cada uma."),
         !complete && h("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 8 } }, "Quer separar por conta bancária e dinheiro e registrar transferências? Mude para o modo completo em Ajustes."));
 }
 
 function AccountModal({ data, onSave, onClose }) {
-    const [form, setForm] = useState(data || { id: null, name: "", type: "banco", initial: "", active: true });
+    const [form, setForm] = useState(data || { id: null, name: "", type: "banco", initial: "", active: true, inRevenue: true });
+    const rev = form.inRevenue !== false;
     return h(Modal, { title: data ? "Editar conta" : "Nova conta", onClose },
         h(Field, { label: "Nome" }, h("input", { style: inputStyle, value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }), placeholder: "Ex: Banco do Brasil, Nubank, Carteira" })),
-        h(Field, { label: "Tipo" }, h("select", { style: inputStyle, value: form.type, onChange: (e) => setForm({ ...form, type: e.target.value }) }, Object.entries(ACCOUNT_TYPES).map(([k, v]) => h("option", { key: k, value: k }, v)))),
+        h(Field, { label: "Tipo" }, h("select", { style: inputStyle, value: form.type, onChange: (e) => { const v = e.target.value; setForm({ ...form, type: v, inRevenue: v === "poupanca" ? false : (form.type === "poupanca" && form.inRevenue === false ? true : form.inRevenue) }); } }, Object.entries(ACCOUNT_TYPES).map(([k, v]) => h("option", { key: k, value: k }, v)))),
+        h("button", { type: "button", onClick: () => setForm({ ...form, inRevenue: !rev }), "aria-pressed": rev, style: { display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left", border: `1.5px solid ${rev ? COLORS.terracota : COLORS.borda}`, borderRadius: 12, padding: "12px 14px", background: rev ? "#EAF1FD" : "transparent", cursor: "pointer", marginBottom: 14 } },
+            h("div", { style: { width: 40, height: 24, borderRadius: 999, background: rev ? COLORS.terracota : COLORS.borda, position: "relative", flexShrink: 0, transition: "background .2s ease" } },
+                h("div", { style: { width: 18, height: 18, borderRadius: "50%", background: "#fff", position: "absolute", top: 3, left: rev ? 19 : 3, transition: "left .2s ease", boxShadow: "0 1px 3px rgba(0,0,0,0.2)" } })),
+            h("div", null, h("div", { style: { fontWeight: 600, fontSize: 14 } }, "Somar nas Receitas do m\u00EAs"), h("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, rev ? "O que for recebido nesta conta entra em Receitas e no Saldo livre." : "Poupan\u00E7a, cofrinho ou investimento: o que entrar nesta conta n\u00E3o conta em Receitas nem no Saldo livre e aparece como Investimento."))),
         h(Field, { label: "Saldo inicial (R$)" }, h("input", { style: inputStyle, type: "number", step: "0.01", value: form.initial, onChange: (e) => setForm({ ...form, initial: e.target.value }), placeholder: "0,00" })),
         h("div", { style: { fontSize: 12.5, color: COLORS.textSec, margin: "-6px 0 14px" } }, "Quanto havia nesta conta antes do primeiro mês cadastrado no Meu Mês. Pode ser negativo."),
-        h(PrimaryButton, { full: true, onClick: () => { if (form.name.trim()) onSave({ ...form, name: form.name.trim(), initial: Number(form.initial) || 0 }); } }, "Salvar conta"));
+        h(PrimaryButton, { full: true, onClick: () => { if (form.name.trim()) onSave({ ...form, name: form.name.trim(), initial: Number(form.initial) || 0, inRevenue: form.inRevenue !== false }); } }, "Salvar conta"));
 }
 
 function TransferModal({ data, accounts, monthKey, onSave, onClose }) {
@@ -858,6 +924,163 @@ function TransferModal({ data, accounts, monthKey, onSave, onClose }) {
         h(PrimaryButton, { full: true, onClick: save }, "Salvar transferência"));
 }
 
+/* ---------------------------------- Despesas em vermelho suave e Extrato (v1.13) ---------------------------------- */
+const dz = (v, c) => (Math.abs(Number(v) || 0) < 0.005 ? tint(c) : c);
+const fmtNeg = (v) => { const n = Number(v) || 0; return HIDE ? MASK : n === 0 ? DASH : "−" + fmt(Math.abs(n)); };
+const fmtPos = (v) => { const n = Number(v) || 0; return HIDE ? MASK : n === 0 ? DASH : "+" + fmt(Math.abs(n)); };
+const pad2 = (n) => String(n).padStart(2, "0");
+const NONE_FILTER = "__none";
+
+function buildStatement(state, monthKey, allMonths, accFilter) {
+    const complete = isComplete(state);
+    const hasCard = ((state.cardConfig && state.cardConfig.name) || "").trim().length > 0;
+    const tKeys = complete ? state.transfers.map((t) => (t.date || "").slice(0, 7)) : [];
+    const evs = cashEvents(state), evBy = eventsByKey(evs);
+    const allKeys = [...Object.keys(state.months), ...evs.map((e) => e.k), ...tKeys].filter(Boolean).sort();
+    const lastKey = allKeys.length ? allKeys[allKeys.length - 1] : monthKey;
+    const L = ledgerFor(state, allMonths ? lastKey : monthKey);
+    const keys = allMonths ? Object.keys(L.byKey).sort() : [monthKey];
+    const scopeId = accFilter === NONE_FILTER ? NO_ACCOUNT : accFilter;
+    const pick = (obj) => (accFilter === "all" ? sumObj(obj) : (obj[scopeId] || 0));
+    const norm = (id) => (complete && L.ids.includes(id || NO_ACCOUNT) ? (id || NO_ACCOUNT) : NO_ACCOUNT);
+    const accLabel = (id) => (id ? ((state.accounts.find((a) => a.id === id) || {}).name || "Sem conta definida") : "Sem conta definida");
+    const inScope = (id) => accFilter === "all" || norm(id) === scopeId;
+    const groups = [];
+    let bal = null, entradas = 0, saidas = 0, firstOpen = null;
+    keys.forEach((k) => {
+        const lm = L.byKey[k] || L.at;
+        const open = pick(lm.open), close = pick(lm.close);
+        if (firstOpen === null) firstOpen = open;
+        if (bal === null) bal = open;
+        const m = state.months[k];
+        const rows = [];
+        (evBy[k] || []).forEach((e) => {
+            const i = e.item, b = e.item;
+            if (!inScope(e.item.accountId)) return;
+            if (e.inv) { rows.push({ id: "f" + e.mk, k, kind: "out", date: b.payDate || (e.mk + "-" + pad2(state.cardConfig.dueDay || 1)), title: b.name, sub: ["Cartão", PAY_METHODS[b.payMethod], complete ? accLabel(norm(b.accountId)) : ""].filter(Boolean).join(" · "), value: Number(b.value) || 0, entry: { kind: "invoice", item: null, mk: e.mk } }); return; }
+            if (e.kind === "in") rows.push({ id: "i" + i.id, k, kind: "in", date: i.recDate || (e.mk + "-" + pad2(i.day || 1)), title: i.name, sub: [RECEIPT_METHODS[i.recMethod], complete ? accLabel(norm(i.accountId)) : ""].filter(Boolean).join(" · "), value: Number(i.value) || 0, entry: { kind: "income", item: i, mk: e.mk } });
+            else rows.push({ id: "b" + b.id, k, kind: "out", date: b.payDate || (e.mk + "-" + pad2(b.dueDay || 1)), title: b.name, sub: [catInfo(b.category).label, PAY_METHODS[b.payMethod], complete ? accLabel(norm(b.accountId)) : ""].filter(Boolean).join(" · "), value: Number(b.value) || 0, entry: { kind: "bill", item: b, mk: e.mk } });
+        });
+        if (complete) state.transfers.forEach((t) => {
+            if ((t.date || "").slice(0, 7) !== k) return;
+            const v = Number(t.value) || 0, from = accLabel(norm(t.fromId)), to = accLabel(norm(t.toId));
+            if (accFilter === "all") rows.push({ id: "t" + t.id, k, kind: "transfer", date: t.date, title: from + " → " + to, sub: t.note || "Transferência entre contas", value: v, entry: { kind: "transfer", item: t, mk: k } });
+            else {
+                if (norm(t.fromId) === scopeId) rows.push({ id: "to" + t.id, k, kind: "out", date: t.date, title: "Transferência para " + to, sub: t.note || "", value: v, entry: { kind: "transfer", item: t, mk: k } });
+                if (norm(t.toId) === scopeId) rows.push({ id: "ti" + t.id, k, kind: "in", date: t.date, title: "Transferência de " + from, sub: t.note || "", value: v, entry: { kind: "transfer", item: t, mk: k } });
+            }
+        });
+        rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        rows.forEach((r) => {
+            if (r.kind === "in") { bal += r.value; entradas += r.value; }
+            else if (r.kind === "out") { bal -= r.value; saidas += r.value; }
+            r.balance = bal;
+        });
+        bal = close;
+        groups.push({ k, open, close, rows });
+    });
+    return { groups, entradas, saidas, open: firstOpen === null ? 0 : firstOpen, close: bal === null ? 0 : bal };
+}
+
+function statementCsv(state, S, accLabelText) {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const num = (v) => String(Number(v) || 0).replace(".", ",");
+    const rows = [["Data", "Tipo", "Descrição", "Detalhe", "Valor", "Saldo após", "Filtro"]];
+    S.groups.forEach((g) => g.rows.forEach((r) => rows.push([brDateFull(r.date), r.kind === "in" ? "Entrada" : r.kind === "out" ? "Saída" : "Transferência", r.title, r.sub, num(r.kind === "out" ? -r.value : r.value), num(r.balance), accLabelText])));
+    return "﻿" + rows.map((r) => r.map(q).join(";")).join("\r\n");
+}
+
+function EntryDetail({ r, state, onClose, onEdit, onGoCard }) {
+    const e = r.entry, it = e.item || {};
+    const accName = (id) => ((state.accounts.find((a) => a.id === id) || {}).name) || "";
+    const isIn = r.kind === "in", isOut = r.kind === "out";
+    const color = isIn ? COLORS.verdeEscuro : isOut ? COLORS.despesa : COLORS.text;
+    const text = isIn ? fmtPos(r.value) : isOut ? fmtNeg(r.value) : fmt(r.value);
+    let title = "Lan\u00e7amento", pill = null, fields = [];
+    if (e.kind === "income") {
+        title = "Receita"; pill = it.status === "recebida" ? ["good", "Recebida"] : ["neutral", "Prevista"];
+        fields = [["Data", brDateFull(r.date)], ["Forma de recebimento", RECEIPT_METHODS[it.recMethod] || ""], ["Conta", accName(it.accountId)], ["Recorr\u00eancia", it.recurring ? "Recorrente" : "Avulsa"], ["Dia previsto", it.day ? "Dia " + it.day : ""], ["Observa\u00e7\u00e3o", it.note]];
+    } else if (e.kind === "bill") {
+        title = "Despesa"; pill = it.status === "paga" ? ["good", "Paga"] : ["neutral", "Pendente"];
+        fields = [["Data do pagamento", brDateFull(r.date)], ["Categoria", catInfo(it.category).label], ["Tipo", it.type === "fixa" ? "Fixa" : "Vari\u00e1vel"], ["Forma de pagamento", PAY_METHODS[it.payMethod] || ""], ["Conta", accName(it.accountId)], ["Vencimento", it.dueDay ? "Dia " + it.dueDay : ""], ["Observa\u00e7\u00e3o", it.note]];
+    } else if (e.kind === "transfer") {
+        title = "Transfer\u00eancia"; fields = [["Data", brDateFull(it.date)], ["De", accName(it.fromId) || "Sem conta definida"], ["Para", accName(it.toId) || "Sem conta definida"], ["Observa\u00e7\u00e3o", it.note]];
+    } else {
+        title = "Fatura do cart\u00e3o"; pill = ["good", "Paga"]; fields = [["Data", brDateFull(r.date)], ["Cart\u00e3o", state.cardConfig.name], ["Forma de pagamento", PAY_METHODS[state.months[e.mk] && state.months[e.mk].cardInvoicePayMethod] || ""], ["Conta", accName(state.months[e.mk] && state.months[e.mk].cardInvoiceAccountId)]];
+    }
+    return h(Modal, { title: title, onClose: onClose },
+        h("div", { style: { fontSize: 15, fontWeight: 600, overflowWrap: "anywhere" } }, e.kind === "invoice" ? r.title : (it.name || r.title)),
+        h("div", { style: { display: "flex", alignItems: "center", gap: 10, margin: "6px 0 16px", flexWrap: "wrap" } },
+            h("div", { style: { fontSize: 26, fontWeight: 700, color } }, text),
+            pill && h(Pill, { tone: pill[0] }, pill[1])),
+        h(Card, { style: { padding: "6px 16px", marginBottom: 16 } }, fields.filter((f) => f[1]).map(([l, v]) => h("div", { key: l, style: { display: "flex", justifyContent: "space-between", gap: 16, padding: "10px 0", borderTop: `1px solid ${COLORS.borda}`, fontSize: 14 } },
+            h("span", { style: { color: COLORS.textSec } }, l), h("span", { style: { fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" } }, v)))),
+        e.kind === "invoice" ? h("div", null, h("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginBottom: 12 } }, "A fatura \u00e9 calculada pelas compras do cart\u00e3o. Para alterar o pagamento, use a aba Cart\u00e3o."), h(PrimaryButton, { full: true, onClick: onGoCard }, "Ir para Cart\u00e3o"))
+            : h("div", { className: "mm-btnrow", style: { width: "100%" } }, h(GhostButton, { onClick: onClose }, "Fechar"), h(PrimaryButton, { onClick: onEdit }, h(Pencil, { size: 16 }), " Editar")));
+}
+function Extrato({ state, monthKey, onAddTransfer, onAddAccount, onChooseMode, onEditEntry, onGoCard }) {
+    const [detail, setDetail] = useState(null);
+    const complete = isComplete(state);
+    const [acc, setAcc] = useState("all");
+    const [period, setPeriod] = useState("mes");
+    const accFilter = complete ? acc : "all";
+    const S = useMemo(() => buildStatement(state, monthKey, period === "tudo", accFilter), [state, monthKey, period, accFilter]);
+    const total = S.groups.reduce((n, g) => n + g.rows.length, 0);
+    const accText = accFilter === "all" ? "Todas as contas" : accFilter === NONE_FILTER ? "Sem conta definida" : ((state.accounts.find((a) => a.id === accFilter) || {}).name || "");
+    const rowEl = (r) => {
+        const isIn = r.kind === "in", isOut = r.kind === "out";
+        const color = r.value === 0 ? COLORS.zero : isIn ? COLORS.verdeEscuro : isOut ? COLORS.despesa : COLORS.textSec;
+        const text = isIn ? fmtPos(r.value) : isOut ? fmtNeg(r.value) : fmt(r.value);
+        return h("div", { key: r.id, role: "button", tabIndex: 0, className: "mm-ext-row", title: "Ver detalhes", onClick: () => setDetail(r), onKeyDown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setDetail(r); } }, style: { cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "10px 2px", borderTop: `1px solid ${COLORS.borda}` } },
+            h("div", { style: { display: "flex", gap: 10, minWidth: 0, flex: 1 } },
+                h("div", { style: { fontSize: 12, fontWeight: 700, color: COLORS.textSec, background: COLORS.bg, borderRadius: 8, padding: "4px 7px", height: "fit-content", whiteSpace: "nowrap" } }, r.date.slice(8, 10) + "/" + r.date.slice(5, 7)),
+                h("div", { style: { minWidth: 0 } },
+                    h("div", { style: { fontWeight: 600, fontSize: 14.5, overflowWrap: "anywhere" } }, r.kind === "transfer" ? "⇄ " : "", r.title),
+                    r.sub && h("div", { style: { fontSize: 12.5, color: COLORS.textSec, overflowWrap: "anywhere" } }, r.sub))),
+            h("div", { style: { textAlign: "right", flexShrink: 0 } },
+                h("div", { style: { fontWeight: 700, fontSize: 15.5, color, whiteSpace: "nowrap" } }, text),
+                h("div", { style: { fontSize: 11.5, color: COLORS.textSec, whiteSpace: "nowrap" } }, "Saldo ", h("span", { style: { color: r.balance < 0 ? COLORS.alerta : COLORS.textSec } }, fmt(r.balance)))));
+    };
+    return h("div", { className: "mm-grid", style: { gap: 16 } },
+        detail && h(EntryDetail, { r: detail, state: state, onClose: () => setDetail(null), onEdit: () => { const d = detail; setDetail(null); onEditEntry(d.entry); }, onGoCard: () => { setDetail(null); onGoCard(); } }),
+        h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 } },
+            h("h2", { style: { ...sectionTitle, margin: 0 } }, "Extrato"),
+            h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+                complete && h(GhostButton, { onClick: onAddTransfer }, h(ArrowUpDown, { size: 16 }), " Nova transfer\u00eancia"),
+                complete && h(GhostButton, { onClick: onAddAccount }, h(Plus, { size: 16 }), " Nova conta"),
+                !complete && h(GhostButton, { onClick: onChooseMode }, h(Landmark, { size: 16 }), " Usar contas e transfer\u00eancias"),
+                h(GhostButton, { onClick: () => downloadFile("meumes-extrato-" + (period === "tudo" ? "todos-os-meses" : monthKey) + ".csv", statementCsv(state, S, accText), "text/csv;charset=utf-8") }, h(Download, { size: 16 }), " Exportar CSV"))),
+        h(Card, { style: { padding: "14px 16px" } },
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 } },
+                complete && h(Field, { label: "Conta" }, h("select", { style: inputStyle, value: acc, onChange: (e) => setAcc(e.target.value) },
+                    h("option", { value: "all" }, "Todas as contas"),
+                    state.accounts.map((a) => h("option", { key: a.id, value: a.id }, a.name + (a.active === false ? " (desativada)" : ""))),
+                    h("option", { value: NONE_FILTER }, "Sem conta definida"))),
+                h(Field, { label: "Período" }, h("select", { style: inputStyle, value: period, onChange: (e) => setPeriod(e.target.value) },
+                    h("option", { value: "mes" }, monthLabel(monthKey)),
+                    h("option", { value: "tudo" }, "Todos os meses"))))),
+        h("div", { className: "mm-grid mm-grid-2", style: { gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" } },
+            h(StatCard, { label: "Saldo anterior", value: fmt(S.open), color: S.open < 0 ? COLORS.alerta : COLORS.text }),
+            h(StatCard, { label: "Entradas", value: fmtPos(S.entradas), color: dz(S.entradas, COLORS.verdeEscuro) }),
+            h(StatCard, { label: "Saídas", value: fmtNeg(S.saidas), color: dz(S.saidas, COLORS.despesa) }),
+            h(StatCard, { label: "Saldo final", value: fmt(S.close), color: S.close < 0 ? COLORS.alerta : COLORS.verdeEscuro })),
+        total === 0 ? h(Card, null, h(EmptyState, { icon: Receipt, text: "Nenhum movimento neste período. O extrato mostra o que foi marcado como recebido ou pago." }))
+            : h(Card, { style: { padding: "8px 16px 12px" } }, S.groups.map((g) => h("div", { key: g.k },
+                period === "tudo" && h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, padding: "12px 2px 4px", flexWrap: "wrap" } },
+                    h("h3", { style: { ...sectionTitle, margin: 0, fontSize: 16 } }, monthLabel(g.k)),
+                    h("span", { style: { fontSize: 12.5, color: COLORS.textSec } }, "Início ", fmt(g.open), " · Fim ", fmt(g.close))),
+                g.rows.length === 0 && period === "tudo" ? h("div", { style: { fontSize: 13, color: COLORS.textSec, padding: "4px 2px 10px" } }, "Sem movimentos.") : g.rows.map(rowEl)))),
+        h("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, "Só aparecem receitas recebidas e despesas pagas (as previstas não entram). ", complete ? "Transferências aparecem uma vez em \"Todas as contas\" e como entrada/saída ao filtrar uma conta." : ""));
+}
+
+function CarteiraSimples({ onChooseMode }) {
+    return h("div", { className: "mm-grid", style: { gap: 16 } },
+        h("h2", { style: { ...sectionTitle, margin: 0 } }, "Contas e transfer\u00eancias"),
+        h(Card, null,
+            h(EmptyState, { icon: Landmark, text: "Voc\u00ea est\u00e1 no modo simples. No modo completo voc\u00ea cadastra contas banc\u00e1rias e dinheiro, escolhe onde recebeu e de onde pagou e registra transfer\u00eancias entre contas." }),
+            h("div", { style: { display: "flex", justifyContent: "center", marginTop: 4 } },
+                h(PrimaryButton, { onClick: onChooseMode }, h(Landmark, { size: 17 }), " Usar o modo completo"))));
+}
 function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccount, onDeleteAccount, onAddTransfer, onEditTransfer, onDeleteTransfer, onAssign }) {
     const L = useMemo(() => ledgerFor(state, monthKey), [state, monthKey]);
     const at = L.at, accs = state.accounts;
@@ -871,17 +1094,17 @@ function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccoun
     const monthTransfers = state.transfers.filter((t) => (t.date || "").slice(0, 7) === monthKey).sort((a, b) => (a.date < b.date ? -1 : 1));
     const nameOf = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : "Sem conta"; };
     const keys = Object.keys(L.byKey).sort().slice(-6);
-    const stat = (label, v, color) => h("div", null, h("div", { style: { fontSize: 11.5, color: COLORS.textSec, fontWeight: 600 } }, label), h("div", { style: { fontSize: 14.5, fontWeight: 700, color: color || COLORS.text } }, fmt(v)));
+    const stat = (label, v, color, neg) => h("div", null, h("div", { style: { fontSize: 11.5, color: COLORS.textSec, fontWeight: 600 } }, label), h("div", { style: { fontSize: 14.5, fontWeight: 700, color: dz(v, color || COLORS.text) } }, neg ? fmtNeg(v) : fmtD(v)));
     return h("div", { className: "mm-grid", style: { gap: 16 } },
         h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 } },
             h("h2", { style: { ...sectionTitle, margin: 0 } }, "Contas e transferências"),
-            h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+            h("div", { className: "mm-btnrow" },
                 h(GhostButton, { onClick: onAddTransfer }, h(ArrowUpDown, { size: 16 }), " Nova transferência"),
                 h(PrimaryButton, { onClick: onAddAccount }, h(Plus, { size: 17 }), " Nova conta"))),
-        h("div", { className: "mm-grid mm-grid-3 mm-stats", style: { gap: 12 } },
-            h(StatCard, { label: "Veio do mês anterior", value: fmt(sumObj(at.open)), color: sumObj(at.open) < 0 ? COLORS.alerta : COLORS.text }),
+        h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 } },
+            h(StatCard, { label: "Saldo anterior", value: fmt(sumObj(at.open)), color: sumObj(at.open) < 0 ? COLORS.alerta : COLORS.text }),
             h(StatCard, { label: "Saldo no fim de " + monthLabel(monthKey).split(" ")[0], value: fmt(sumObj(at.close)), color: sumObj(at.close) < 0 ? COLORS.alerta : COLORS.verdeEscuro }),
-            h(StatCard, { label: "Transferências no mês", value: fmt(monthTransfers.reduce((s, t) => s + (Number(t.value) || 0), 0)), color: COLORS.dourado })),
+            h(StatCard, { label: "Transferências no mês", value: fmt(monthTransfers.reduce((s, t) => s + (Number(t.value) || 0), 0)), color: dz(monthTransfers.reduce((s, t) => s + (Number(t.value) || 0), 0), COLORS.dourado) })),
         accs.length === 0 ? h(Card, null,
             h(EmptyState, { icon: Landmark, text: "Cadastre as contas por onde você recebe e paga: banco, dinheiro, carteira digital..." }),
             h("div", { style: { display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" } },
@@ -892,14 +1115,14 @@ function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccoun
                     h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 } },
                         h("div", { style: { display: "flex", alignItems: "center", gap: 12 } },
                             h("div", { style: { width: 38, height: 38, borderRadius: 10, background: COLORS.bg, display: "flex", alignItems: "center", justifyContent: "center" } }, h(Icon, { size: 18, color: COLORS.terracotaDark })),
-                            h("div", null, h("div", { style: { fontWeight: 600, fontSize: 15.5 } }, a.name), h("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, ACCOUNT_TYPES[a.type] || "Conta", a.active === false ? " · desativada" : ""))),
+                            h("div", null, h("div", { style: { fontWeight: 600, fontSize: 15.5 } }, a.name), h("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, ACCOUNT_TYPES[a.type] || "Conta", a.inRevenue === false ? " · Investimento (fora das Receitas)" : "", a.active === false ? " · desativada" : ""))),
                         h("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
                             h("div", { style: { fontWeight: 700, fontSize: 18, color: at.close[id] < 0 ? COLORS.alerta : COLORS.verdeEscuro, marginRight: 6 } }, fmt(at.close[id])),
                             h(IconButton, { onClick: () => onToggleAccount(id), title: a.active === false ? "Reativar" : "Desativar" }, a.active === false ? h(Eye, { size: 16 }) : h(EyeOff, { size: 16 })),
                             h(IconButton, { onClick: () => onEditAccount(a) }, h(Pencil, { size: 16 })),
                             h(IconButton, { danger: true, onClick: () => onDeleteAccount(a) }, h(Trash2, { size: 16 })))),
                     h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 10 } },
-                        stat("Veio do mês anterior", at.open[id], at.open[id] < 0 ? COLORS.alerta : undefined), stat("Entradas", at.inflow[id], COLORS.verdeEscuro), stat("Saídas", at.outflow[id], COLORS.terracotaDark), stat("Transferências", tr)));
+                        stat("Saldo anterior", at.open[id], at.open[id] < 0 ? COLORS.alerta : undefined), stat("Entradas", at.inflow[id], COLORS.verdeEscuro), stat("Saídas", at.outflow[id], COLORS.despesa, true), stat("Transferências", tr)));
             })),
         unassignedMovement && h(Card, { style: { background: "#EAF1FD" } },
             h("div", { style: { fontWeight: 600, fontSize: 14.5, marginBottom: 4 } }, "Sem conta definida: ", h(MoneyText, { v: at.close[NO_ACCOUNT], strong: true })),
@@ -918,14 +1141,22 @@ function Carteira({ state, monthKey, onAddAccount, onEditAccount, onToggleAccoun
                         h(IconButton, { danger: true, onClick: () => onDeleteTransfer(t.id) }, h(Trash2, { size: 16 }))))))),
         keys.length > 0 && h(Card, null,
             h("h3", { style: sectionTitle }, "Saldo mês a mês"),
-            h("div", { style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5, minWidth: 420 } },
-                h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, ["Mês", "Veio", "Recebi", "Paguei", "Saldo final"].map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
-                h("tbody", null, keys.map((k) => { const r = L.byKey[k]; return h("tr", { key: k, style: { borderTop: `1px solid ${COLORS.borda}`, background: k === monthKey ? "#EAF1FD" : "transparent" } },
-                    h("td", { style: { padding: "7px 6px", fontWeight: 600 } }, monthLabel(k)),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: sumObj(r.open) })),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.verdeEscuro } }, fmt(sumObj(r.inflow))),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right", color: COLORS.terracotaDark } }, fmt(sumObj(r.outflow))),
-                    h("td", { style: { padding: "7px 6px", textAlign: "right" } }, h(MoneyText, { v: sumObj(r.close), strong: true }))); }))))));
+            h(StackTable, {
+                head: ["Mês", "Saldo anterior", "Recebi", "Paguei", "Saldo final"],
+                rows: keys.map((k) => { const r = L.byKey[k]; return { key: k, highlight: k === monthKey, cols: [monthLabel(k), h(MoneyText, { v: sumObj(r.open) }), h("span", { style: { color: dz(sumObj(r.inflow), COLORS.verdeEscuro) } }, fmtD(sumObj(r.inflow))), h("span", { style: { color: dz(sumObj(r.outflow), COLORS.despesa) } }, fmtNeg(sumObj(r.outflow))), h(MoneyText, { v: sumObj(r.close), strong: true })] }; }),
+            })));
+}
+
+/* Tabela no computador; no celular cada linha vira um bloco (sem arrastar para os lados) */
+function StackTable({ head, rows }) {
+    const last = head.length - 1;
+    return h("div", null,
+        h("div", { className: "mm-only-desktop", style: { overflowX: "auto" } }, h("table", { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5 } },
+            h("thead", null, h("tr", { style: { color: COLORS.textSec, fontSize: 12 } }, head.map((t, i) => h("th", { key: t, style: { textAlign: i ? "right" : "left", padding: "6px 6px", fontWeight: 600 } }, t)))),
+            h("tbody", null, rows.map((r) => h("tr", { key: r.key, style: { borderTop: `1px solid ${COLORS.borda}`, background: r.highlight ? "#EAF1FD" : "transparent" } }, r.cols.map((c, i) => h("td", { key: i, style: { padding: "7px 6px", textAlign: i ? "right" : "left", fontWeight: i === 0 ? 600 : 400 } }, c))))))),
+        h("div", { className: "mm-only-mobile" }, rows.map((r) => h("div", { key: r.key, style: { padding: "9px 4px", borderTop: `1px solid ${COLORS.borda}`, background: r.highlight ? "#EAF1FD" : "transparent", borderRadius: r.highlight ? 8 : 0 } },
+            h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 } }, h("div", { style: { fontWeight: 600, fontSize: 14 } }, r.cols[0]), h("div", { style: { fontSize: 15 } }, r.cols[last])),
+            h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(88px, 1fr))", gap: 6, marginTop: 5 } }, head.slice(1, last).map((l, i) => h("div", { key: l }, h("div", { style: { fontSize: 11, color: COLORS.textSec } }, l), h("div", { style: { fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap" } }, r.cols[i + 1]))))))));
 }
 function AccountSelectField({ label, value, onChange, accounts }) {
     const list = accounts.filter((a) => a.active !== false || a.id === value);
@@ -940,6 +1171,58 @@ function ModeCard({ state, onOpenMode, onSettings }) {
         h(GhostButton, { onClick: onOpenMode }, "Escolher o modo"),
         !complete && h("div", { style: { marginTop: 14 } }, h(Field, { label: "Saldo inicial (R$): quanto você tinha antes do primeiro mês cadastrado" }, h("input", { style: inputStyle, type: "number", step: "0.01", value: ib, onChange: (e) => { setIb(e.target.value); onSettings({ initialBalance: Number(e.target.value) || 0 }); }, placeholder: "0,00" }))));
 }
+function Fab({ onBill, onIncome }) {
+    const [open, setOpen] = useState(false);
+    useEffect(() => { if (!open) return; const k = (e) => { if (e.key === "Escape") setOpen(false); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [open]);
+    const item = (label, Ic, fn) => React.createElement("button", { type: "button", onClick: () => { setOpen(false); fn(); }, style: {
+            display: "flex", alignItems: "center", gap: 10, minHeight: 48, padding: "0 18px", borderRadius: 999, border: `1px solid ${COLORS.borda}`,
+            background: COLORS.card, color: COLORS.text, fontWeight: 600, fontSize: 15, cursor: "pointer", boxShadow: "0 6px 20px rgba(15,61,71,0.18)", whiteSpace: "nowrap",
+        } }, React.createElement(Ic, { size: 18, color: COLORS.terracotaDark }), label);
+    return React.createElement(React.Fragment, null,
+        open && React.createElement("div", { onClick: () => setOpen(false), style: { position: "fixed", inset: 0, zIndex: 88, background: "rgba(15,61,71,0.18)" } }),
+        React.createElement("div", { style: { position: "fixed", right: 20, bottom: "calc(20px + env(safe-area-inset-bottom))", zIndex: 89, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 } },
+            open && item("Adicionar despesa", Receipt, onBill),
+            open && item("Adicionar receita", Wallet, onIncome),
+            React.createElement("button", { type: "button", onClick: () => setOpen(!open), "aria-label": open ? "Fechar op\u00E7\u00F5es" : "Adicionar", "aria-expanded": open, title: "Adicionar", style: {
+                    width: 58, height: 58, borderRadius: "50%", border: "none", background: COLORS.terracota, color: "#fff", display: "grid", placeItems: "center",
+                    cursor: "pointer", boxShadow: "0 8px 24px rgba(15,61,71,0.30)", transition: "transform .2s", transform: open ? "rotate(45deg)" : "none",
+                } }, React.createElement(Plus, { size: 28, color: "#fff" }))));
+}
+/* ---------------------------------- Tour ---------------------------------- */
+const cmpVer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+const TOUR_HOW = [
+    { title: "Bem-vindo ao Meu M\u00eas", text: "O Meu M\u00eas mostra, m\u00eas a m\u00eas, o que entra, o que sai e quanto sobra. Tudo fica guardado no seu aparelho. Este tour r\u00e1pido mostra como usar." },
+    { title: "Despesas", text: "Na aba Despesas, cadastre o que voc\u00ea paga: fixas (aluguel, internet) e vari\u00e1veis. Quando pagar, toque no check para marcar como paga. Para compras sem vencimento, como o mercado, deixe o vencimento em branco." },
+    { title: "Receitas", text: "Na aba Receitas, cadastre sal\u00e1rio e outras entradas. Toque no check quando o dinheiro cair para marcar como recebida. As listas t\u00eam pesquisa, filtros e ordem por data." },
+    { title: "Vis\u00e3o geral", text: "A Vis\u00e3o geral resume o m\u00eas: quanto entrou, quanto saiu, o saldo livre, as categorias que mais pesam e os pr\u00f3ximos vencimentos. Use as setas do topo para trocar de m\u00eas." },
+    { title: "Olho: ocultar valores", text: "Toque no olho no topo da tela para esconder todos os valores (bom para usar em p\u00fablico). Toque de novo para mostrar. O app lembra sua escolha." },
+    { title: "Modo completo", text: "Em Ajustes voc\u00ea pode ativar o modo completo, que libera Carteira (contas e transfer\u00eancias entre elas) e Extrato (tudo que entrou e foi pago, com saldo e filtro por conta). Toque em um lan\u00e7amento do Extrato para ver os detalhes e editar." },
+    { title: "Cart\u00e3o, Planejamento e backup", text: "Cart\u00e3o controla compras e parcelas. Planejamento guarda metas e or\u00e7amentos por categoria. Em Ajustes fica o backup: baixe de vez em quando para n\u00e3o perder seus dados. Voc\u00ea pode rever este tour em Ajustes." },
+];
+const TOUR_NEWS = [
+    { v: "1.21.0", title: "Novidade: Investimento fora das Receitas", text: "Em Carteira, cada conta tem o bot\u00e3o Somar nas Receitas do m\u00eas. Desligue para poupan\u00e7a ou cofrinho: o que for recebido nessa conta aparece como Investimento e n\u00e3o entra em Receitas nem no Saldo livre. O Saldo livre agora fica em azul." },
+    { v: "1.20.0", title: "Novidade: despesa no cart\u00e3o vai para a fatura", text: "Ao adicionar uma despesa com forma de pagamento Cart\u00e3o de cr\u00e9dito, ela passa a aparecer na aba Cart\u00e3o e a somar na fatura do m\u00eas, sem contar duas vezes. Na aba Despesas ela fica marcada como Na fatura." },
+    { v: "1.19.0", title: "Novidade: Cart\u00e3o reorganizado", text: "Na aba Cart\u00e3o ficam o cadastro, as compras e o resumo da fatura do m\u00eas, com o bot\u00e3o Pagar fatura. O pagamento pede data, forma e conta, como nas despesas. Na aba Despesas a fatura aparece como pendente com o valor e, depois de paga, como paga." },
+    { v: "1.18.0", title: "Novidade: saldos pela data do pagamento", text: "Extrato, Carteira e Saldo m\u00eas a m\u00eas agora contam cada pagamento e recebimento no m\u00eas em que aconteceu. Uma despesa de dezembro paga em novembro sai do saldo de novembro." },
+    { v: "1.17.0", title: "Novidade: bot\u00e3o + flutuante", text: "O bot\u00e3o redondo com + no canto da tela abre as op\u00e7\u00f5es Adicionar despesa e Adicionar receita, de qualquer aba." },
+    { v: "1.17.0", title: "Novidade: vencimento com data", text: "Ao adicionar uma despesa, use o campo Vencimento para escolher a data completa (abre no m\u00eas atual; troque o m\u00eas se precisar). Se for de outro m\u00eas, a despesa vai para aquele m\u00eas. O pagamento pode acontecer em qualquer data." },
+    { v: "1.17.0", title: "Novidade: pesquisa por valor", text: "A pesquisa de Despesas e Receitas agora tamb\u00e9m encontra pelo valor, por exemplo 1200 ou 1.200,50." },
+    { v: "1.16.0", title: "Novidade: olho para ocultar valores", text: "Um olho no topo esconde e mostra todos os valores da tela. O app lembra sua escolha." },
+    { v: "1.16.0", title: "Novidade: despesas sem vencimento", text: "Ao adicionar uma despesa, o vencimento j\u00e1 vem em branco (sem vencimento), ideal para compras como o mercado. Elas n\u00e3o ficam vencidas e n\u00e3o entram nos pr\u00f3ximos vencimentos." },
+    { v: "1.16.0", title: "Novidade: listas pela data de pagamento", text: "Despesas e Receitas agora s\u00e3o listadas pela data em que foram pagas ou recebidas. O que ainda n\u00e3o aconteceu aparece pelo vencimento e o que n\u00e3o tem vencimento vai para o fim." },
+    { v: "1.15.0", title: "Novidade: pesquisa, filtros e Extrato detalhado", text: "Despesas e Receitas t\u00eam pesquisa e filtros. No Extrato (modo completo), toque em um lan\u00e7amento para ver os detalhes e editar sem sair da tela." },
+];
+function Tour({ steps, onClose }) {
+    const [i, setI] = useState(0);
+    const st = steps[i], last = i === steps.length - 1;
+    return h(Modal, { title: st.title, onClose: onClose },
+        h("div", { style: { fontSize: 15, lineHeight: 1.6, color: COLORS.text, minHeight: 96 } }, st.text),
+        h("div", { style: { display: "flex", justifyContent: "center", gap: 6, margin: "16px 0" } }, steps.map((_, k) => h("span", { key: k, style: { width: k === i ? 18 : 7, height: 7, borderRadius: 4, background: k === i ? COLORS.terracota : COLORS.borda, transition: "width .2s" } }))),
+        h("div", { className: "mm-btnrow", style: { width: "100%" } },
+            i === 0 ? h(GhostButton, { onClick: onClose }, "Pular") : h(GhostButton, { onClick: () => setI(i - 1) }, "Anterior"),
+            h(PrimaryButton, { onClick: () => (last ? onClose() : setI(i + 1)) }, last ? "Concluir" : "Pr\u00f3ximo")),
+        h("div", { style: { textAlign: "center", fontSize: 12, color: COLORS.textSec, marginTop: 10 } }, (i + 1) + " de " + steps.length));
+}
 /* ---------------------------------- App ---------------------------------- */
 function App() {
     var _a, _b, _c;
@@ -951,6 +1234,26 @@ function App() {
     const [modal, setModal] = useState(null); // {type, data}
     const [confirm, setConfirm] = useState(null); // {text, onYes}
     const [modeOpen, setModeOpen] = useState(false);
+    const [hide, setHide] = useState(() => { try { return localStorage.getItem("meumes-hide") === "1"; } catch (e) { return false; } });
+    const toggleHide = () => setHide((v) => { const n = !v; try { localStorage.setItem("meumes-hide", n ? "1" : "0"); } catch (e) { /* sem armazenamento */ } return n; });
+    const [tour, setTour] = useState(null);
+    useEffect(() => {
+        if (!loaded || !state || !state.settings.modeChosen)
+            return;
+        (async () => {
+            let seen = null;
+            try { const r = await window.storage.get("meumes-tour-v"); seen = r && r.value; } catch (e) { seen = null; }
+            if (seen === VERSION)
+                return;
+            const news = TOUR_NEWS.filter((n) => !seen || cmpVer(n.v, seen) > 0);
+            const steps = seen ? news : [...TOUR_HOW, ...TOUR_NEWS];
+            if (steps.length)
+                setTour(steps);
+            else
+                window.storage.set("meumes-tour-v", VERSION).catch(() => { });
+        })();
+    }, [loaded, state && state.settings && state.settings.modeChosen]);
+    const closeTour = () => { setTour(null); window.storage.set("meumes-tour-v", VERSION).catch(() => { }); };
     const [installEvt, setInstallEvt] = useState(window.__installEvt || null);
     const [newVer, setNewVer] = useState(null);
     useEffect(() => startUpdateCheck(setNewVer), []);
@@ -991,7 +1294,7 @@ function App() {
         if (!state.months[monthKey])
             setState((prev) => ensureMonthState(prev, monthKey));
     }, [monthKey, loaded, state]);
-    useEffect(() => { if (state && tab === "carteira" && !isComplete(state)) setTab("visao"); }, [state, tab]);
+    HIDE = hide;
     ALL_CATS = buildCats(state && state.customCategories);
     INACTIVE_CATS = (state && state.inactiveCategories) || [];
     const month = (_a = state === null || state === void 0 ? void 0 : state.months) === null || _a === void 0 ? void 0 : _a[monthKey];
@@ -999,43 +1302,39 @@ function App() {
     const invoiceForMonth = useMemo(() => {
         if (!state)
             return 0;
-        return state.cardPurchases.reduce((sum, p) => {
-            const inst = getInstallment(p, monthKey);
-            return sum + (inst ? inst.value : 0);
-        }, 0);
+        return invoiceFor(state, monthKey);
     }, [state, monthKey]);
     const hasCard = ((_c = (_b = state === null || state === void 0 ? void 0 : state.cardConfig) === null || _b === void 0 ? void 0 : _b.name) === null || _c === void 0 ? void 0 : _c.trim().length) > 0;
     const totals = useMemo(() => {
         if (!month)
             return null;
-        const totalReceitas = month.incomes.reduce((s, i) => s + (Number(i.value) || 0), 0);
-        const billsTotal = month.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const totalReceitas = month.incomes.filter((i) => !incIsInvest(state, i)).reduce((s, i) => s + (Number(i.value) || 0), 0);
+        const totalInvest = month.incomes.filter((i) => incIsInvest(state, i)).reduce((s, i) => s + (Number(i.value) || 0), 0);
+        const showInvest = isComplete(state) && (state.accounts || []).some((a) => a.inRevenue === false);
+        const billsTotal = billsNC(month, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
         const totalContas = billsTotal + (hasCard ? invoiceForMonth : 0);
-        const billsPaid = month.bills.filter((b) => b.status === "paga").reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const billsPaid = billsNC(month, hasCard).filter((b) => b.status === "paga").reduce((s, b) => s + (Number(b.value) || 0), 0);
         const jaPago = billsPaid + (hasCard && month.cardInvoiceStatus === "paga" ? invoiceForMonth : 0);
         const faltaPagar = totalContas - jaPago;
         const saldoLivre = totalReceitas - totalContas;
         const percentPago = totalContas > 0 ? (jaPago / totalContas) * 100 : 0;
-        return { totalReceitas, totalContas, jaPago, faltaPagar, saldoLivre, percentPago };
-    }, [month, invoiceForMonth, hasCard]);
+        return { totalReceitas, totalInvest, showInvest, totalContas, jaPago, faltaPagar, saldoLivre, percentPago };
+    }, [month, invoiceForMonth, hasCard, state && state.accounts, state && state.settings]);
     const prevMonthKey = shiftMonth(monthKey, -1);
     const prevTotals = useMemo(() => {
         var _a;
         const pm = (_a = state === null || state === void 0 ? void 0 : state.months) === null || _a === void 0 ? void 0 : _a[prevMonthKey];
         if (!pm)
             return null;
-        const billsTotal = pm.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
-        const prevInvoice = state.cardPurchases.reduce((s, p) => {
-            const inst = getInstallment(p, prevMonthKey);
-            return s + (inst ? inst.value : 0);
-        }, 0);
+        const billsTotal = billsNC(pm, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
+        const prevInvoice = invoiceFor(state, prevMonthKey);
         return billsTotal + (hasCard ? prevInvoice : 0);
     }, [state, prevMonthKey, hasCard]);
     const categoryBreakdown = useMemo(() => {
         if (!month)
             return [];
         const map = {};
-        month.bills.forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
+        billsNC(month, hasCard).forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
         return ALL_CATS.map((c) => ({ ...c, value: map[c.key] || 0 })).filter((c) => c.value > 0)
             .sort((a, b) => b.value - a.value);
     }, [month, state && state.customCategories]);
@@ -1046,17 +1345,17 @@ function App() {
         const last = keys.slice(-6);
         return last.map((k) => {
             const m = state.months[k];
-            const billsTotal = m.bills.reduce((s, b) => s + (Number(b.value) || 0), 0);
-            const inv = state.cardPurchases.reduce((s, p) => { const i = getInstallment(p, k); return s + (i ? i.value : 0); }, 0);
+            const billsTotal = billsNC(m, hasCard).reduce((s, b) => s + (Number(b.value) || 0), 0);
+            const inv = invoiceFor(state, k);
             return { mes: monthLabel(k).split(" ")[0].slice(0, 3), total: Math.round(billsTotal + (hasCard ? inv : 0)) };
         });
     }, [state, monthKey, hasCard]);
     const proximosVencimentos = useMemo(() => {
         if (!month)
             return [];
-        const items = month.bills
+        const items = billsNC(month, hasCard)
             .filter((b) => b.status !== "paga")
-            .map((b) => ({ id: b.id, name: b.name, dueDay: b.dueDay, value: b.value }));
+            .filter((b) => Number(b.dueDay) !== 0).map((b) => ({ id: b.id, name: b.name, dueDay: b.dueDay, value: b.value }));
         if (hasCard && month.cardInvoiceStatus !== "paga" && invoiceForMonth > 0) {
             items.push({ id: "invoice", name: `Fatura ${state.cardConfig.name}`, dueDay: state.cardConfig.dueDay, value: invoiceForMonth });
         }
@@ -1066,7 +1365,7 @@ function App() {
         if (!totals)
             return null;
         if (totals.totalContas > totals.totalReceitas && totals.totalReceitas > 0) {
-            return { text: "Suas contas estão acima da renda prevista. Vale revisar despesas variáveis.", tone: "bad" };
+            return { text: "Suas despesas estão acima da renda prevista. Vale revisar despesas variáveis.", tone: "bad" };
         }
         if (totals.totalReceitas > 0 && totals.totalContas / totals.totalReceitas > 0.8) {
             return { text: "Mais de 80% da renda está comprometida. Tente preservar uma margem para imprevistos.", tone: "gold" };
@@ -1087,11 +1386,23 @@ function App() {
     const updateMonth = useCallback((key, updater) => {
         setState((prev) => ({ ...prev, months: { ...prev.months, [key]: updater(prev.months[key]) } }));
     }, []);
-    const saveBill = (data) => {
-        updateMonth(monthKey, (m) => {
-            const exists = m.bills.some((b) => b.id === data.id);
-            const bills = exists ? m.bills.map((b) => (b.id === data.id ? data : b)) : [...m.bills, { ...data, id: uid() }];
-            return { ...m, bills };
+    const saveBill = (data0) => {
+        const src = (modal && modal.mk) || monthKey;
+        const data = { ...data0 };
+        const dd = data.dueDate;
+        delete data.dueDate;
+        let tgt = src;
+        if (dd && /^\d{4}-\d{2}-\d{2}$/.test(dd)) { tgt = dd.slice(0, 7); data.dueDay = Number(dd.slice(8, 10)); }
+        setState((prev) => {
+            let st = ensureMonthState(prev, src);
+            const exists = st.months[src].bills.some((b) => b.id === data.id);
+            if (tgt === src) {
+                const bills = exists ? st.months[src].bills.map((b) => (b.id === data.id ? data : b)) : [...st.months[src].bills, { ...data, id: uid() }];
+                return { ...st, months: { ...st.months, [src]: { ...st.months[src], bills } } };
+            }
+            st = ensureMonthState(st, tgt);
+            const srcBills = exists ? st.months[src].bills.filter((b) => b.id !== data.id) : st.months[src].bills;
+            return { ...st, months: { ...st.months, [src]: { ...st.months[src], bills: srcBills }, [tgt]: { ...st.months[tgt], bills: [...st.months[tgt].bills, { ...data, id: exists ? data.id : uid() }] } } };
         });
         setModal(null);
     };
@@ -1100,7 +1411,7 @@ function App() {
         ...m, bills: m.bills.map((b) => b.id === id ? (() => { const paying = b.status !== "paga"; return { ...b, status: paying ? "paga" : "pendente", payDate: paying ? (b.payDate || todayStamp()) : "" }; })() : b),
     }));
     const saveIncome = (data) => {
-        updateMonth(monthKey, (m) => {
+        updateMonth((modal && modal.mk) || monthKey, (m) => {
             const exists = m.incomes.some((i) => i.id === data.id);
             const incomes = exists ? m.incomes.map((i) => (i.id === data.id ? data : i)) : [...m.incomes, { ...data, id: uid() }];
             return { ...m, incomes };
@@ -1130,6 +1441,8 @@ function App() {
     };
     const deletePurchase = (id) => setState((prev) => ({ ...prev, cardPurchases: prev.cardPurchases.filter((p) => p.id !== id) }));
     const saveCardConfig = (data) => { setState((prev) => ({ ...prev, cardConfig: data })); setModal(null); };
+    const payInvoice = (d) => { updateMonth(monthKey, (m) => ({ ...m, cardInvoiceStatus: "paga", cardInvoicePayDate: d.payDate, cardInvoicePayMethod: d.payMethod, cardInvoiceAccountId: d.accountId })); setModal(null); };
+    const undoInvoice = () => { updateMonth(monthKey, (m) => ({ ...m, cardInvoiceStatus: "pendente", cardInvoicePayDate: "" })); setModal(null); };
     const toggleInvoicePaid = () => updateMonth(monthKey, (m) => ({
         ...m, cardInvoiceStatus: m.cardInvoiceStatus === "paga" ? "pendente" : "paga",
     }));
@@ -1208,6 +1521,8 @@ function App() {
             return false;
         }
     };
+    useEffect(() => { const el = document.querySelector(".mm-tab-on"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "center" }); }, [tab]);
+    useEffect(() => { if (state && (tab === "carteira" || tab === "extrato") && !isComplete(state)) setTab("visao"); }, [state, tab]);
     /* ---------- loading ---------- */
     if (!loaded || !state || !month || !totals) {
         return (React.createElement("div", { style: { minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.bg, fontFamily: "'Inter', sans-serif", color: COLORS.textSec } }, "Carregando seu m\u00EAs\u2026"));
@@ -1217,9 +1532,10 @@ function App() {
     const accountName = complete ? ((id) => (state.accounts.find((a) => a.id === id) || {}).name || "") : null;
     const TABS = [
         { key: "visao", label: "Visão geral", icon: LayoutDashboard },
-        { key: "contas", label: "Contas", icon: Receipt },
+        { key: "contas", label: "Despesas", icon: Receipt },
         { key: "receitas", label: "Receitas", icon: Wallet },
         ...(complete ? [{ key: "carteira", label: "Carteira", icon: Landmark }] : []),
+        ...(complete ? [{ key: "extrato", label: "Extrato", icon: ArrowUpDown }] : []),
         { key: "cartao", label: "Cartão", icon: CreditCard },
         { key: "planejamento", label: "Planejamento", icon: Target },
         { key: "ajustes", label: "Ajustes", icon: Settings },
@@ -1234,62 +1550,75 @@ function App() {
         ::-webkit-scrollbar { height: 6px; width: 6px; }
         ::-webkit-scrollbar-thumb { background: ${COLORS.bege}; border-radius: 10px; }
         .mm-grid { display: grid; gap: 14px; }
-        @media (min-width: 700px) { .mm-grid-2 { grid-template-columns: 1fr 1fr; } .mm-grid-3 { grid-template-columns: 1fr 1fr 1fr; } .mm-grid-5 { grid-template-columns: repeat(5,1fr); } }
+        @media (min-width: 700px) { .mm-grid-2 { grid-template-columns: 1fr 1fr; } .mm-grid-3 { grid-template-columns: 1fr 1fr 1fr; } .mm-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        @media (min-width: 1000px) { .mm-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+        .mm-grid > * { min-width: 0; } .mm-stat-v { overflow-wrap: anywhere; }
         .mm-resumo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; } .mm-resumo-grid > div:first-child { padding-right: 12px; border-right: 1px solid #DAE6EA; } .mm-resumo-grid > div:last-child { padding-left: 12px; } .mm-resumo-body { display: flex; align-items: center; gap: 12px; } .mm-resumo-body > div:last-child { flex: 1; max-width: 230px; } @media (max-width: 560px) { .mm-resumo-body { flex-direction: column; align-items: stretch; gap: 8px; } }
         @media (max-width: 699px) { .mm-stats { grid-template-columns: repeat(3, 1fr); gap: 8px !important; } .mm-stat { padding: 10px 9px !important; } .mm-stat-l { font-size: 11px !important; margin-bottom: 4px !important; } .mm-stat-v { font-size: 14.5px !important; overflow-wrap: anywhere; } }
-        .mm-tab-btn { flex: 0 0 auto; }
+        .mm-ext-row:hover { background: ${COLORS.bg}; } .mm-ext-row:focus-visible { outline: 2px solid ${COLORS.terracota}; outline-offset: 2px; border-radius: 8px; }
+        .mm-tab-btn { flex: 0 0 auto; white-space: nowrap; transition: color .15s, border-color .15s; } .mm-tab-btn:hover { color: ${COLORS.text} !important; } .mm-tab-btn:not(.mm-tab-on):hover { background: #E2EAEE !important; } .mm-tab-btn:focus-visible { outline: 2px solid ${COLORS.terracota}; outline-offset: -2px; }
+        .mm-tabs { scrollbar-width: none; } .mm-tabs::-webkit-scrollbar { display: none; }
+        .mm-head { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 14px; }
+        .mm-brand { display: flex; align-items: center; gap: 12px; margin-right: auto; min-width: 0; }
+        .mm-month { display: flex; align-items: center; gap: 4px; } .mm-month-l { min-width: 150px; }
+        .mm-install { border: none; background: none; color: ${COLORS.terracotaDark}; font-weight: 600; font-size: 14px; cursor: pointer; padding: 8px 4px; } .mm-install:hover { text-decoration: underline; }
+        @media (max-width: 559px) { .mm-month { order: 3; width: 100%; justify-content: space-between; } .mm-month-l { flex: 1; min-width: 0; } }
+        .mm-btnrow { display: flex; gap: 8px; } .mm-btnrow > button { flex: 0 1 auto; min-width: 0; } @media (max-width: 559px) { .mm-btnrow { width: 100%; } .mm-btnrow > button { flex: 1 1 0; padding: 10px 8px !important; font-size: 13.5px !important; gap: 6px !important; line-height: 1.15; text-align: center; } }
+        .mm-only-mobile { display: none; } @media (max-width: 699px) { .mm-only-desktop { display: none; } .mm-only-mobile { display: block; } } @media (max-width: 419px) { .mm-stats { grid-template-columns: 1fr 1fr !important; } .mm-stat-v { font-size: 15.5px !important; overflow-wrap: normal !important; white-space: nowrap; } }
         button { font-family: inherit; }
         select, input, textarea { font-family: inherit; }
       `),
         React.createElement("div", { style: { maxWidth: 1080, margin: "0 auto" } },
-            React.createElement("div", { style: { textAlign: "center", marginBottom: 22 } },
-                React.createElement("img", { src: LOGO, alt: "Meu Mês", width: 68, height: 68, style: { display: "block", margin: "0 auto 10px", borderRadius: 16 } }),
-                React.createElement("h1", { style: { fontFamily: "'Playfair Display', serif", fontWeight: 600, fontSize: 34, margin: 0, color: COLORS.text } }, "Meu M\u00EAs", React.createElement("span", { style: { fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, color: COLORS.textSec, marginLeft: 10, verticalAlign: "middle", background: COLORS.bege, borderRadius: 999, padding: "3px 9px" } }, "v" + VERSION)),
-                React.createElement("p", { style: { color: COLORS.textSec, fontSize: 14.5, marginTop: 6 } }, "Controle financeiro pessoal, leve e visual."),
-                !window.__storageOk && React.createElement("div", { style: { margin: "14px auto 0", maxWidth: 520, background: "#FBE9E4", border: "1px solid #F2B6AC", borderRadius: 16, padding: "12px 14px", fontSize: 13.5, color: "#8A2F28", textAlign: "left" } },
+            React.createElement("div", { className: "mm-head" },
+                React.createElement("div", { className: "mm-brand" },
+                    React.createElement("img", { src: LOGO, alt: "Meu M\u00EAs", width: 40, height: 40, style: { display: "block", borderRadius: 10, flexShrink: 0 } }),
+                    React.createElement("h1", { style: { fontFamily: "'Playfair Display', serif", fontWeight: 600, fontSize: 28, margin: 0, color: COLORS.text, lineHeight: 1.1 } }, "Meu M\u00EAs", React.createElement("span", { style: { fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, color: COLORS.textSec, marginLeft: 10, verticalAlign: "middle", background: COLORS.bege, borderRadius: 999, padding: "3px 9px" } }, "v" + VERSION))),
+                React.createElement("div", { className: "mm-month" },
+                    React.createElement(IconButton, { onClick: () => setMonthKey(shiftMonth(monthKey, -1)), title: "M\u00EAs anterior" },
+                        React.createElement(ChevronLeft, { size: 20 })),
+                    React.createElement("div", { style: { fontWeight: 600, fontSize: 16.5, textAlign: "center" }, className: "mm-month-l" }, monthLabel(monthKey)),
+                    React.createElement(IconButton, { onClick: () => setMonthKey(shiftMonth(monthKey, 1)), title: "Pr\u00F3ximo m\u00EAs" },
+                        React.createElement(ChevronRight, { size: 20 })),
+                    React.createElement(IconButton, { onClick: toggleHide, title: hide ? "Mostrar valores" : "Ocultar valores" }, React.createElement(hide ? EyeOff : Eye, { size: 20 }))),
+                installEvt && React.createElement("button", { onClick: doInstall, className: "mm-install" }, "Instalar")),
+            !window.__storageOk && React.createElement("div", { style: { margin: "14px auto 0", maxWidth: 520, background: "#FBE9E4", border: "1px solid #F2B6AC", borderRadius: 16, padding: "12px 14px", fontSize: 13.5, color: "#8A2F28", textAlign: "left" } },
                     "Este navegador não está guardando os dados neste modo. O que você lançar some ao fechar a página. Use sempre o Chrome pelo mesmo arquivo e baixe o backup em Ajustes antes de sair."),
-                installEvt && React.createElement("div", { style: { margin: "14px auto 0", maxWidth: 460, background: "#EAF1FD", border: "1px solid #CFE0FB", borderRadius: 16, padding: "12px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, textAlign: "left" } },
-                    React.createElement("div", { style: { fontSize: 13.5, color: COLORS.text } }, "Instale o Meu Mês no celular ou no computador para abrir como um aplicativo."),
-                    React.createElement(PrimaryButton, { onClick: doInstall, style: { minHeight: 40, padding: "8px 16px", fontSize: 14 } }, "Instalar"))),
             newVer && React.createElement("div", { role: "status", style: { position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 300, maxWidth: 520, margin: "0 auto", background: COLORS.text, color: "#fff", borderRadius: 16, padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 8px 30px rgba(15,61,71,0.35)" } },
                 React.createElement("div", { style: { flex: 1, fontSize: 14, lineHeight: 1.35 } }, React.createElement("b", null, "Nova versão disponível"), React.createElement("div", { style: { opacity: 0.85, fontSize: 12.5 } }, "Você usa a v" + VERSION + "; a v" + newVer + " já está no ar.")),
                 React.createElement("button", { onClick: () => { try { sessionStorage.setItem("mm-update-later", newVer); } catch (e) { /* sem sessionStorage */ } setNewVer(null); }, style: { background: "transparent", color: "#fff", border: "1.5px solid rgba(255,255,255,0.5)", borderRadius: 12, padding: "9px 12px", fontWeight: 600, cursor: "pointer", fontSize: 13.5 } }, "Depois"),
                 React.createElement("button", { onClick: applyUpdate, style: { background: "#fff", color: COLORS.text, border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, cursor: "pointer", fontSize: 13.5 } }, "Atualizar")),
-            React.createElement("div", { style: {
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 18, marginBottom: 20,
-                    background: COLORS.card, border: `1px solid ${COLORS.borda}`, borderRadius: 16, padding: "10px 16px", maxWidth: 320, marginLeft: "auto", marginRight: "auto",
-                } },
-                React.createElement(IconButton, { onClick: () => setMonthKey(shiftMonth(monthKey, -1)) },
-                    React.createElement(ChevronLeft, { size: 20 })),
-                React.createElement("div", { style: { fontWeight: 600, fontSize: 16.5, minWidth: 160, textAlign: "center" } }, monthLabel(monthKey)),
-                React.createElement(IconButton, { onClick: () => setMonthKey(shiftMonth(monthKey, 1)) },
-                    React.createElement(ChevronRight, { size: 20 }))),
-            React.createElement("div", { style: { display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6, marginBottom: 22 } }, TABS.map((t) => {
+            React.createElement("div", { role: "tablist", className: "mm-tabs", style: { display: "flex", alignItems: "flex-end", gap: 3, overflowX: "auto", borderBottom: `1px solid ${COLORS.borda}`, marginBottom: 22, paddingTop: 2 } }, TABS.map((t) => {
                 const Icon = t.icon;
                 const active = tab === t.key;
-                return (React.createElement("button", { key: t.key, className: "mm-tab-btn", onClick: () => setTab(t.key), style: {
-                        display: "flex", alignItems: "center", gap: 7, padding: "11px 16px", borderRadius: 13,
-                        border: active ? "none" : `1.5px solid ${COLORS.borda}`, background: active ? COLORS.terracota : COLORS.card,
-                        color: active ? "#fff" : COLORS.text, fontWeight: 600, fontSize: 14, cursor: "pointer", minHeight: 44,
+                return (React.createElement("button", { key: t.key, role: "tab", "aria-selected": active, className: "mm-tab-btn" + (active ? " mm-tab-on" : ""), onClick: () => setTab(t.key), style: {
+                        display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", borderRadius: "12px 12px 0 0",
+                        border: `1px solid ${COLORS.borda}`, borderBottomColor: active ? COLORS.card : COLORS.borda, marginBottom: -1,
+                        background: active ? COLORS.card : "#EAF0F3", boxShadow: active ? `inset 0 2px 0 ${COLORS.terracota}` : "none",
+                        color: active ? COLORS.terracotaDark : COLORS.textSec, fontWeight: 600, fontSize: 14, cursor: "pointer", minHeight: active ? 46 : 40,
                     } },
                     React.createElement(Icon, { size: 16 }),
                     " ",
                     t.label));
             })),
             tab === "visao" && (React.createElement(VisaoGeral, { month: month, onOpenWallet: () => setTab("carteira"), state: state, monthKey: monthKey, hasCard: hasCard, totals: totals, prevTotals: prevTotals, categoryBreakdown: categoryBreakdown, last6: last6, proximosVencimentos: proximosVencimentos, goals: state.goals, dica: dica })),
-            tab === "contas" && (React.createElement(Contas, { accountName: accountName, month: month, monthKey: monthKey, filter: filter, setFilter: setFilter, hasCard: hasCard, cardName: state.cardConfig.name, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, onToggleInvoice: toggleInvoicePaid, onAdd: () => setModal({ type: "bill", data: null }), onEdit: (b) => setModal({ type: "bill", data: b }), onDelete: deleteBill, onTogglePaid: toggleBillPaid, canCopy: !!state.months[prevMonthKey], onCopyPrev: () => setConfirm({ text: `Copiar as contas de ${monthLabel(prevMonthKey)} para ${monthLabel(monthKey)}? Os valores atuais deste mês serão substituídos.`, onYes: copyPrevMonth }) })),
-            tab === "receitas" && (React.createElement(Receitas, { accountName: accountName, month: month, onAdd: () => setModal({ type: "income", data: null }), onEdit: (i) => setModal({ type: "income", data: i }), onDelete: deleteIncome, onToggle: toggleIncomeReceived })),
+            tab === "contas" && (React.createElement(Contas, { accountName: accountName, month: month, monthKey: monthKey, filter: filter, setFilter: setFilter, hasCard: hasCard, cardName: state.cardConfig.name, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, invoicePay: { payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, cardDueDay: state.cardConfig.dueDay, onPayInvoice: () => setModal({ type: "invoicePay" }), onUndoInvoice: undoInvoice, onAdd: () => setModal({ type: "bill", data: null }), onEdit: (b) => setModal({ type: "bill", data: b }), onDelete: deleteBill, onTogglePaid: toggleBillPaid, canCopy: !!state.months[prevMonthKey], onCopyPrev: () => setConfirm({ text: `Copiar as contas de ${monthLabel(prevMonthKey)} para ${monthLabel(monthKey)}? Os valores atuais deste mês serão substituídos.`, onYes: copyPrevMonth }) })),
+            tab === "receitas" && (React.createElement(Receitas, { isInvest: (i) => incIsInvest(state, i), accountName: accountName, month: month, monthKey: monthKey, onAdd: () => setModal({ type: "income", data: null }), onEdit: (i) => setModal({ type: "income", data: i }), onDelete: deleteIncome, onToggle: toggleIncomeReceived })),
             tab === "carteira" && complete && (React.createElement(Carteira, { state: state, monthKey: monthKey, onAddAccount: () => setModal({ type: "account", data: null }), onEditAccount: (a) => setModal({ type: "account", data: a }), onToggleAccount: toggleAccount, onDeleteAccount: deleteAccount, onAddTransfer: () => setModal({ type: "transfer", data: null }), onEditTransfer: (t) => setModal({ type: "transfer", data: t }), onDeleteTransfer: deleteTransfer, onAssign: assignUnassigned })),
-            tab === "cartao" && (React.createElement(Cartao, { complete: complete, accounts: state.accounts, invoiceAccountId: month.cardInvoiceAccountId || "", onInvoiceAccount: setInvoiceAccount, cardConfig: state.cardConfig, purchases: state.cardPurchases, monthKey: monthKey, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, onEditConfig: () => setModal({ type: "cardConfig", data: state.cardConfig }), onAddPurchase: () => setModal({ type: "purchase", data: null }), onEditPurchase: (p) => setModal({ type: "purchase", data: p }), onDeletePurchase: deletePurchase })),
-            tab === "planejamento" && (React.createElement(Planejamento, { onToggleActive: toggleCategoryActive, onSaveCategory: saveCategory, onDeleteCategory: deleteCategory, month: month, monthKey: monthKey, totals: totals, goals: state.goals, onSaveBudget: saveBudget, onAddGoal: () => setModal({ type: "goal", data: null }), onEditGoal: (g) => setModal({ type: "goal", data: g }), onDeleteGoal: deleteGoal, onContributeGoal: contributeGoal })),
-            tab === "ajustes" && (React.createElement(Ajustes, { onOpenMode: () => setModeOpen(true), onSettings: changeSettings, state: state, monthKey: monthKey, installEvt: installEvt, onInstall: doInstall, onRestore: restoreBackup, onClearMonth: () => setConfirm({ text: `Apagar todos os registros de ${monthLabel(monthKey)}? Esta ação não pode ser desfeita.`, onYes: clearMonth }) }))),
-        (modal === null || modal === void 0 ? void 0 : modal.type) === "bill" && (React.createElement(BillModal, { complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveBill, onClose: () => setModal(null) })),
+            tab === "extrato" && complete && React.createElement(Extrato, { state: state, monthKey: monthKey, onAddTransfer: () => setModal({ type: "transfer", data: null }), onAddAccount: () => setModal({ type: "account", data: null }), onChooseMode: () => setModeOpen(true), onEditEntry: (en) => setModal({ type: en.kind === "bill" ? "bill" : en.kind === "income" ? "income" : "transfer", data: en.item, mk: en.mk }), onGoCard: () => setTab("cartao") }),
+            tab === "cartao" && (React.createElement(Cartao, { cardBills: month.bills.filter((b) => isCardBill(b, hasCard)), onEditBill: (b) => setModal({ type: "bill", data: b }), invoicePay: { payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, accountName: accountName, onPayInvoice: () => setModal({ type: "invoicePay" }), onUndoInvoice: undoInvoice, complete: complete, accounts: state.accounts, invoiceAccountId: month.cardInvoiceAccountId || "", onInvoiceAccount: setInvoiceAccount, cardConfig: state.cardConfig, purchases: state.cardPurchases, monthKey: monthKey, invoiceForMonth: invoiceForMonth, invoiceStatus: month.cardInvoiceStatus, onEditConfig: () => setModal({ type: "cardConfig", data: state.cardConfig }), onAddPurchase: () => setModal({ type: "purchase", data: null }), onEditPurchase: (p) => setModal({ type: "purchase", data: p }), onDeletePurchase: deletePurchase })),
+            tab === "planejamento" && (React.createElement(Planejamento, { hasCard: hasCard, onToggleActive: toggleCategoryActive, onSaveCategory: saveCategory, onDeleteCategory: deleteCategory, month: month, monthKey: monthKey, totals: totals, goals: state.goals, onSaveBudget: saveBudget, onAddGoal: () => setModal({ type: "goal", data: null }), onEditGoal: (g) => setModal({ type: "goal", data: g }), onDeleteGoal: deleteGoal, onContributeGoal: contributeGoal })),
+            tab === "ajustes" && (React.createElement(Ajustes, { onTour: () => setTour([...TOUR_HOW, ...TOUR_NEWS]), onOpenMode: () => setModeOpen(true), onSettings: changeSettings, state: state, monthKey: monthKey, installEvt: installEvt, onInstall: doInstall, onRestore: restoreBackup, onClearMonth: () => setConfirm({ text: `Apagar todos os registros de ${monthLabel(monthKey)}? Esta ação não pode ser desfeita.`, onYes: clearMonth }) }))),
+        (modal === null || modal === void 0 ? void 0 : modal.type) === "bill" && (React.createElement(BillModal, { monthKey: modal.mk || monthKey, cardOn: hasCard, complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveBill, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "income" && (React.createElement(IncomeModal, { complete: complete, accounts: state.accounts, defaultAccount: defaultAccount, data: modal.data, onSave: saveIncome, onClose: () => setModal(null) })),
+        (modal === null || modal === void 0 ? void 0 : modal.type) === "invoicePay" && (React.createElement(InvoicePayModal, { complete: complete, accounts: state.accounts, defaultAccount: month.cardInvoiceAccountId || defaultAccount, cardName: state.cardConfig.name, monthKey: monthKey, value: invoiceForMonth, data: { status: month.cardInvoiceStatus, payDate: month.cardInvoicePayDate, payMethod: month.cardInvoicePayMethod, accountId: month.cardInvoiceAccountId }, onSave: payInvoice, onUndo: undoInvoice, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "cardConfig" && (React.createElement(CardConfigModal, { data: modal.data, onSave: saveCardConfig, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "purchase" && (React.createElement(PurchaseModal, { data: modal.data, onSave: savePurchase, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "goal" && (React.createElement(GoalModal, { data: modal.data, onSave: saveGoal, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "account" && (React.createElement(AccountModal, { data: modal.data, onSave: saveAccount, onClose: () => setModal(null) })),
         (modal === null || modal === void 0 ? void 0 : modal.type) === "transfer" && (React.createElement(TransferModal, { data: modal.data, accounts: state.accounts, monthKey: monthKey, onSave: saveTransfer, onClose: () => setModal(null) })),
+        React.createElement("div", { style: { height: 92 }, "aria-hidden": true }),
+        !modal && !modeOpen && !tour && !confirm && state.settings.modeChosen && React.createElement(Fab, { onBill: () => setModal({ type: "bill", data: null }), onIncome: () => setModal({ type: "income", data: null }) }),
+        tour && state.settings.modeChosen && !modeOpen && React.createElement(Tour, { steps: tour, onClose: closeTour }),
         (modeOpen || !state.settings.modeChosen) && (React.createElement(ModeChooser, { first: !state.settings.modeChosen, current: state.settings.modeChosen ? state.settings.mode : null, onPick: chooseMode, onClose: () => { if (!state.settings.modeChosen) chooseMode("simples"); else setModeOpen(false); } })),
         confirm && (React.createElement(Modal, { title: "Confirmar a\u00E7\u00E3o", onClose: () => setConfirm(null) },
             React.createElement("p", { style: { color: COLORS.textSec, fontSize: 15, lineHeight: 1.5 } }, confirm.text),
@@ -1303,12 +1632,12 @@ const CAT_COLORS = { carro: "#2F6FDE", seguro: "#6FA9B3", energia: "#E0A41E", ag
 const INCOME_COLORS = ["#1F6B66", "#3FA796", "#6FA9B3", "#2F6FDE", "#E0A41E", "#7C5CD6", "#B65D9E", "#8E9AAF"];
 function monthSummary(state, key, hasCard) {
     const m = state.months[key];
-    const bills = m ? m.bills : [];
-    const incomes = m ? m.incomes : [];
+    const bills = m ? billsNC(m, hasCard) : [];
+    const incomes = m ? m.incomes.filter((i) => !incIsInvest(state, i)) : [];
     const catMap = {};
     bills.forEach((b) => { catMap[b.category] = (catMap[b.category] || 0) + (Number(b.value) || 0); });
     const expenseSlices = ALL_CATS.map((c, idx) => ({ key: c.key, label: c.label, value: catMap[c.key] || 0, color: CAT_COLORS[c.key] || EXTRA_COLORS[idx % EXTRA_COLORS.length] })).filter((x) => x.value > 0);
-    const invoice = hasCard ? (state.cardPurchases || []).reduce((acc, p) => { const i = getInstallment(p, key); return acc + (i ? i.value : 0); }, 0) : 0;
+    const invoice = hasCard ? invoiceFor(state, key) : 0;
     if (invoice > 0) expenseSlices.push({ key: "cartao", label: (state.cardConfig.name || "").trim() || "Cartão de crédito", value: invoice, color: CAT_COLORS.cartao });
     expenseSlices.sort((a, b) => b.value - a.value);
     const incMap = {};
@@ -1345,7 +1674,7 @@ function ResumoCard({ state, monthKey, hasCard, onOpen }) {
                 React.createElement(Donut, { slices: rings, size: 50, thick: 26 }),
                 React.createElement("div", { style: { fontSize: 12.5, lineHeight: 1.65, minWidth: 0 } },
                     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } }, React.createElement("span", { style: { color: COLORS.textSec } }, "Receitas"), React.createElement("b", { style: { color: COLORS.verdeEscuro } }, fmt(sm.receitas))),
-                    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } }, React.createElement("span", { style: { color: COLORS.textSec } }, "Despesas"), React.createElement("b", { style: { color: COLORS.terracotaDark } }, fmt(sm.despesas))),
+                    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } }, React.createElement("span", { style: { color: COLORS.textSec } }, "Despesas"), React.createElement("b", { style: { color: dz(sm.despesas, COLORS.despesa) } }, fmtNeg(sm.despesas))),
                     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } }, React.createElement("span", { style: { color: COLORS.textSec } }, "Total"), React.createElement("b", { style: { color: sm.total >= 0 ? COLORS.verdeEscuro : COLORS.alerta } }, fmt(sm.total))))));
     };
     return (React.createElement(Card, { className: "mm-resumo", style: { cursor: "pointer" } },
@@ -1363,11 +1692,13 @@ function ResumoScreen({ state, hasCard, startKey, onClose }) {
     const slices = mode === "despesas" ? sm.expenseSlices : sm.incomeSlices;
     const total = mode === "despesas" ? sm.despesas : sm.receitas;
     const prevTotal = mode === "despesas" ? prev.despesas : prev.receitas;
-    const color = mode === "despesas" ? COLORS.alerta : COLORS.verdeEscuro;
+    const color = mode === "despesas" ? COLORS.despesa : COLORS.verdeEscuro;
+    const money = (v) => (mode === "despesas" ? fmtNeg(v) : fmt(v));
     const diff = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : null;
     const seg = (k, l) => React.createElement("button", { key: k, onClick: () => setMode(k), style: { flex: 1, padding: "11px", borderRadius: 12, border: `1.5px solid ${mode === k ? COLORS.terracota : COLORS.borda}`, background: mode === k ? COLORS.terracota : COLORS.card, color: mode === k ? "#fff" : COLORS.text, fontWeight: 600, fontSize: 14.5, cursor: "pointer" } }, l);
+    useScrollLock();
     useEffect(() => { const h = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
-    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 200, background: COLORS.bg, overflowY: "auto", WebkitOverflowScrolling: "touch" } },
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 200, background: COLORS.bg, overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" } },
         React.createElement("div", { style: { maxWidth: 560, margin: "0 auto", padding: "16px 16px 40px" } },
             React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 14 } },
                 React.createElement(IconButton, { onClick: onClose, title: "Voltar" }, React.createElement(ChevronLeft, { size: 22 })),
@@ -1382,7 +1713,7 @@ function ResumoScreen({ state, hasCard, startKey, onClose }) {
                 React.createElement(Donut, {
                     slices: slices, size: 250, thick: 26,
                     center: total > 0
-                        ? [React.createElement("div", { key: "l", style: { fontSize: 12.5, color: COLORS.textSec, fontWeight: 600 } }, mode === "despesas" ? "Despesas" : "Receitas"), React.createElement("div", { key: "v", style: { fontSize: 20, fontWeight: 700, color } }, fmt(total))]
+                        ? [React.createElement("div", { key: "l", style: { fontSize: 12.5, color: COLORS.textSec, fontWeight: 600 } }, mode === "despesas" ? "Despesas" : "Receitas"), React.createElement("div", { key: "v", style: { fontSize: 20, fontWeight: 700, color } }, money(total))]
                         : React.createElement("div", { style: { fontSize: 13.5, color: COLORS.textSec } }, mode === "despesas" ? "Sem despesas neste mês" : "Sem receitas neste mês"),
                 }),
                 diff != null && React.createElement("div", { style: { textAlign: "center", marginTop: 14, fontSize: 13.5, color: COLORS.textSec, display: "flex", justifyContent: "center", alignItems: "center", gap: 6 } },
@@ -1393,10 +1724,10 @@ function ResumoScreen({ state, hasCard, startKey, onClose }) {
                     React.createElement("span", { style: { width: 28, height: 14, borderRadius: 999, background: sl.color, flexShrink: 0 } }),
                     React.createElement("span", { style: { flex: 1, minWidth: 0, fontSize: 14.5, overflowWrap: "anywhere" } }, sl.label),
                     React.createElement("span", { style: { fontSize: 13.5, color: COLORS.textSec, width: 40, textAlign: "right" } }, Math.round((sl.value / total) * 100) + "%"),
-                    React.createElement("b", { style: { fontSize: 14.5, minWidth: 92, textAlign: "right" } }, fmt(sl.value)))),
+                    React.createElement("b", { style: { fontSize: 14.5, minWidth: 92, textAlign: "right", color } }, money(sl.value)))),
                 React.createElement("div", { style: { display: "flex", justifyContent: "flex-end", alignItems: "baseline", gap: 10, paddingTop: 12 } },
                     React.createElement("span", { style: { fontSize: 14.5 } }, "Total:"),
-                    React.createElement("b", { style: { fontSize: 18, color } }, fmt(total)))))));
+                    React.createElement("b", { style: { fontSize: 18, color } }, money(total)))))));
 }
 function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown, last6, proximosVencimentos, goals, dica, state, monthKey, hasCard }) {
     const [resumoOpen, setResumoOpen] = useState(false);
@@ -1413,17 +1744,17 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
     return (React.createElement("div", { className: "mm-grid", style: { gap: 16 } },
         React.createElement("div", { className: "mm-grid mm-grid-5 mm-stats", style: { gap: 12 } },
             React.createElement(StatCard, { label: "Receitas", value: fmt(totals.totalReceitas), color: COLORS.verdeEscuro }),
-            React.createElement(StatCard, { label: "Contas", value: fmt(totals.totalContas), color: COLORS.terracotaDark }),
-            React.createElement(StatCard, { label: "Saldo livre", value: fmt(totals.saldoLivre), color: totals.saldoLivre >= 0 ? COLORS.verdeEscuro : COLORS.alerta }),
-            React.createElement(StatCard, { label: "J\u00E1 pago", value: fmt(totals.jaPago), color: COLORS.dourado }),
-            React.createElement(StatCard, { label: "Falta pagar", value: fmt(totals.faltaPagar), color: COLORS.alerta })),
-        React.createElement(SaldoCard, { state: state, monthKey: monthKey, month: month, totals: totals, onOpenWallet: onOpenWallet }),
+            React.createElement(StatCard, { label: "Despesas", value: fmtNeg(totals.totalContas), color: dz(totals.totalContas, COLORS.despesa) }),
+            React.createElement(StatCard, { label: "Saldo livre", value: fmt(totals.saldoLivre), color: totals.saldoLivre >= 0 ? COLORS.terracota : COLORS.alerta }),
+            React.createElement(StatCard, { label: "J\u00E1 pago", value: fmtNeg(totals.jaPago), color: dz(totals.jaPago, COLORS.despesa) }),
+            React.createElement(StatCard, { label: "Falta pagar", value: fmtNeg(totals.faltaPagar), color: dz(totals.faltaPagar, COLORS.despesa) })),
+        (totals.showInvest || totals.totalInvest > 0) && React.createElement(StatCard, { label: "Investimento do m\u00EAs (fora das Receitas)", value: fmt(totals.totalInvest), color: COLORS.dourado }),
         React.createElement(Card, null,
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 10, fontSize: 14.5 } },
                 React.createElement("span", { style: { fontWeight: 600 } }, "Progresso do m\u00EAs"),
                 React.createElement("span", { style: { color: COLORS.textSec } },
                     pct(totals.percentPago),
-                    " das contas pagas")),
+                    " das despesas pagas")),
             React.createElement(ProgressBar, { value: totals.percentPago, max: 100, color: COLORS.salvia, height: 11 }),
             compTexto && (React.createElement("div", { style: { marginTop: 12, fontSize: 13.5, color: COLORS.textSec, display: "flex", alignItems: "center", gap: 6 } },
                 compTexto.includes("acima") ? React.createElement(TrendingUp, { size: 15, color: COLORS.alerta }) : React.createElement(TrendingDown, { size: 15, color: COLORS.verdeEscuro }),
@@ -1437,7 +1768,7 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
                     categoryBreakdown.length > 0 && React.createElement(Pill, { tone: "gold" },
                         "Maior: ",
                         categoryBreakdown[0].label)),
-                categoryBreakdown.length === 0 ? (React.createElement(EmptyState, { icon: Receipt, text: "Nenhuma conta lan\u00E7ada neste m\u00EAs ainda." })) : (React.createElement("div", { style: { display: "grid", gap: 10 } }, categoryBreakdown.map((c) => {
+                categoryBreakdown.length === 0 ? (React.createElement(EmptyState, { icon: Receipt, text: "Nenhuma despesa lan\u00E7ada neste m\u00EAs ainda." })) : (React.createElement("div", { style: { display: "grid", gap: 10 } }, categoryBreakdown.map((c) => {
                     const Icon = c.icon;
                     return (React.createElement("div", { key: c.key },
                         React.createElement("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 13.5, marginBottom: 4 } },
@@ -1445,7 +1776,7 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
                                 React.createElement(Icon, { size: 14, color: COLORS.terracotaDark }),
                                 " ",
                                 c.label),
-                            React.createElement("span", { style: { color: COLORS.textSec } }, fmt(c.value))),
+                            React.createElement("span", { style: { color: dz(c.value, COLORS.despesa) } }, fmtNeg(c.value))),
                         React.createElement(ProgressBar, { value: c.value, max: maxCat, color: COLORS.terracota, height: 7 })));
                 })))),
             React.createElement(Card, null,
@@ -1464,7 +1795,7 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
                         React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } },
                             "Dia ",
                             v.dueDay || "—")),
-                    React.createElement("div", { style: { fontWeight: 600 } }, fmt(v.value)))))))),
+                    React.createElement("div", { style: { fontWeight: 600, color: dz(v.value, COLORS.despesa) } }, fmtNeg(v.value)))))))),
             React.createElement(Card, null,
                 React.createElement("h3", { style: sectionTitle }, "Meta de reserva"),
                 goals.length === 0 ? (React.createElement(EmptyState, { icon: PiggyBank, text: "Cadastre uma meta em Planejamento." })) : (React.createElement("div", { style: { display: "grid", gap: 16 } }, goals.slice(0, 2).map((g) => (React.createElement("div", { key: g.id },
@@ -1479,89 +1810,129 @@ function VisaoGeral({ month, onOpenWallet, totals, prevTotals, categoryBreakdown
             React.createElement(Lightbulb, { size: 20, color: COLORS.dourado, style: { flexShrink: 0, marginTop: 2 } }),
             React.createElement("div", null,
                 React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 3 } }, "Dica do m\u00EAs"),
-                React.createElement("div", { style: { fontSize: 14, color: COLORS.textSec } }, dica.text))))));
+                React.createElement("div", { style: { fontSize: 14, color: COLORS.textSec } }, dica.text)))),
+        React.createElement(SaldoCard, { state: state, monthKey: monthKey, month: month, totals: totals, onOpenWallet: onOpenWallet })));
 }
 const sectionTitle = { fontFamily: "'Playfair Display', serif", fontSize: 18, fontWeight: 600, margin: "0 0 14px" };
 function StatCard({ label, value, color }) {
+    if (value === fmt(0) || value === DASH) { value = DASH; color = tint(color); }
     return (React.createElement(Card, { className: "mm-stat", style: { padding: "16px 16px" } },
         React.createElement("div", { className: "mm-stat-l", style: { fontSize: 12.5, color: COLORS.textSec, fontWeight: 600, marginBottom: 6 } }, label),
         React.createElement("div", { className: "mm-stat-v", style: { fontSize: 19, fontWeight: 700, color } }, value)));
 }
 /* ---------------------------------- Contas ---------------------------------- */
-function Contas({ accountName, month, monthKey, filter, setFilter, hasCard, cardName, invoiceForMonth, invoiceStatus, onToggleInvoice, onAdd, onEdit, onDelete, onTogglePaid, canCopy, onCopyPrev }) {
-    const rows = month.bills.map((b) => ({ ...b, computed: billStatus(b, monthKey) }));
-    const filtered = rows.filter((b) => filter === "todas" ? true : filter === "pendentes" ? b.computed !== "paga" : b.computed === "paga");
+const valTxt = (v) => { const n = Number(v) || 0; return [String(n), n.toFixed(2), n.toFixed(2).replace(".", ","), n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })]; };
+const matchQ = (nq, parts, value) => {
+    if (!nq) return true;
+    if (normTxt(parts.join(" ")).includes(nq)) return true;
+    const nn = nq.replace(/r\$|\s/g, "");
+    return /\d/.test(nn) && valTxt(value).some((x) => x.includes(nn));
+};
+const normTxt = (v) => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/* data usada para listar: a do pagamento/recebimento; se ainda nao ocorreu, o vencimento/dia previsto */
+const effBillDate = (b, mk) => (b.computed === "paga" && b.payDate ? b.payDate : Number(b.dueDay) > 0 ? mk + "-" + String(b.dueDay).padStart(2, "0") : "");
+const effIncDate = (i, mk) => (i.status === "recebida" && i.recDate ? i.recDate : mk + "-" + String(i.day || 1).padStart(2, "0"));
+const dateNum = (d) => (d ? parseInt(d.replace(/-/g, ""), 10) : 99999999);
+const dateChip = (d) => h("div", { title: d ? "Data" : "Sem vencimento", style: { fontSize: 12, fontWeight: 700, color: COLORS.textSec, background: COLORS.bg, borderRadius: 8, padding: "4px 7px", height: "fit-content", whiteSpace: "nowrap", flexShrink: 0, minWidth: 46, textAlign: "center" } }, d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "\u2014");
+const ORDERS = [["data", "Data (crescente)"], ["data-desc", "Data (decrescente)"], ["valor", "Maior valor"], ["nome", "Nome (A-Z)"]];
+function ListFilters({ q, setQ, placeholder, selects, order, setOrder, shown, total, active, onClear }) {
+    return h(Card, { style: { padding: "14px 16px" } },
+        h("input", { type: "search", style: { ...inputStyle, marginBottom: 12 }, value: q, onChange: (e) => setQ(e.target.value), placeholder: placeholder, "aria-label": "Pesquisar" }),
+        h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 } },
+            selects.map((f) => h("select", { key: f.key, style: inputStyle, value: f.value, onChange: (e) => f.onChange(e.target.value), "aria-label": f.label },
+                h("option", { value: "" }, f.label), f.options.map(([v, l]) => h("option", { key: v, value: v }, l)))),
+            h("select", { style: inputStyle, value: order, onChange: (e) => setOrder(e.target.value), "aria-label": "Ordenar por" }, ORDERS.map(([v, l]) => h("option", { key: v, value: v }, l)))),
+        h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 10, fontSize: 12.5, color: COLORS.textSec, flexWrap: "wrap" } },
+            h("span", null, shown + " de " + total + (total === 1 ? " lan\u00e7amento" : " lan\u00e7amentos")),
+            active && h("button", { onClick: onClear, style: { border: "none", background: "none", color: COLORS.terracotaDark, fontWeight: 600, fontSize: 13, cursor: "pointer", padding: 4 } }, "Limpar filtros")));
+}
+const sortRows = (list, order, dateOf, valueOf, nameOf) => [...list].sort((a, b) => order === "valor" ? valueOf(b) - valueOf(a) : order === "nome" ? String(nameOf(a)).localeCompare(String(nameOf(b)), "pt-BR") : order === "data-desc" ? dateOf(b) - dateOf(a) || String(nameOf(a)).localeCompare(String(nameOf(b)), "pt-BR") : dateOf(a) - dateOf(b) || String(nameOf(a)).localeCompare(String(nameOf(b)), "pt-BR"));
+const chipBtn = (k, l, cur, set) => React.createElement("button", { key: k, onClick: () => set(k), style: {
+        padding: "8px 15px", borderRadius: 999, border: `1.5px solid ${cur === k ? COLORS.terracota : COLORS.borda}`,
+        background: cur === k ? COLORS.terracota : "transparent", color: cur === k ? "#fff" : COLORS.textSec,
+        fontWeight: 600, fontSize: 13.5, cursor: "pointer",
+    } }, l);
+
+function Contas({ accountName, month, monthKey, filter, setFilter, hasCard, cardName, invoiceForMonth, invoiceStatus, invoicePay, cardDueDay, onPayInvoice, onUndoInvoice, onAdd, onEdit, onDelete, onTogglePaid, canCopy, onCopyPrev }) {
+    const [q, setQ] = useState(""), [cat, setCat] = useState(""), [acc, setAcc] = useState(""), [kind, setKind] = useState(""), [order, setOrder] = useState("data");
+    const baseRows = month.bills.map((b) => ({ ...b, computed: isCardBill(b, hasCard) ? "cartao" : billStatus(b, monthKey) }));
+    const invRow = hasCard && (invoiceForMonth > 0 || invoiceStatus === "paga") ? { id: "__invoice", inv: true, name: "Fatura " + cardName, category: "cartao", value: invoiceForMonth, dueDay: Number(cardDueDay) || 0, type: "variavel", status: invoiceStatus === "paga" ? "paga" : "pendente", payDate: (invoicePay && invoicePay.payDate) || "", payMethod: (invoicePay && invoicePay.payMethod) || "", accountId: (invoicePay && invoicePay.accountId) || "" } : null;
+    if (invRow) invRow.computed = billStatus(invRow, monthKey);
+    const rows = invRow ? [...baseRows, invRow] : baseRows;
+    const nq = normTxt(q.trim());
+    const match = (b) => (filter === "todas" ? true : filter === "pendentes" ? (b.computed !== "paga" && b.computed !== "cartao") : filter === "vencidas" ? b.computed === "vencida" : b.computed === "paga")
+        && (!cat || b.category === cat) && (!acc || (acc === "__none" ? !b.accountId : b.accountId === acc)) && (!kind || b.type === kind)
+        && matchQ(nq, [b.name, catInfo(b.category).label, b.note, PAY_METHODS[b.payMethod], accountName && b.accountId ? accountName(b.accountId) : "", b.type === "fixa" ? "fixa" : "variavel"], b.value);
+    const filtered = sortRows(rows.filter(match), order, (b) => dateNum(effBillDate(b, monthKey)), (b) => Number(b.value) || 0, (b) => b.name);
+    const cats = [...new Set(rows.map((b) => b.category))].map((k) => [k, catInfo(k).label]);
+    const accs = accountName ? [...new Set(rows.map((b) => b.accountId || "__none"))].map((k) => [k, k === "__none" ? "Sem conta definida" : (accountName(k) || "Conta")]) : [];
+    const selects = [{ key: "cat", label: "Categoria", value: cat, onChange: setCat, options: cats }, { key: "kind", label: "Tipo", value: kind, onChange: setKind, options: [["fixa", "S\u00f3 fixas"], ["variavel", "S\u00f3 vari\u00e1veis"]] }];
+    if (accountName) selects.push({ key: "acc", label: "Conta", value: acc, onChange: setAcc, options: accs });
+    const active = !!(q || cat || acc || kind || filter !== "todas");
+    const clear = () => { setQ(""); setCat(""); setAcc(""); setKind(""); setFilter("todas"); };
     return (React.createElement("div", { className: "mm-grid", style: { gap: 16 } },
         React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", alignItems: "center" } },
-            React.createElement("h2", { style: { ...sectionTitle, margin: 0 } }, "Contas do m\u00EAs"),
-            React.createElement("div", { style: { display: "flex", gap: 8 } },
+            React.createElement("h2", { style: { ...sectionTitle, margin: 0 } }, "Despesas do m\u00EAs"),
+            React.createElement("div", { className: "mm-btnrow" },
                 canCopy && React.createElement(GhostButton, { onClick: onCopyPrev },
                     React.createElement(Copy, { size: 16 }),
                     " Copiar m\u00EAs anterior"),
                 React.createElement(PrimaryButton, { onClick: onAdd },
                     React.createElement(Plus, { size: 17 }),
-                    " Adicionar conta"))),
-        React.createElement("div", { style: { display: "flex", gap: 8 } }, [["todas", "Todas"], ["pendentes", "Pendentes"], ["pagas", "Pagas"]].map(([k, l]) => (React.createElement("button", { key: k, onClick: () => setFilter(k), style: {
-                padding: "8px 15px", borderRadius: 999, border: `1.5px solid ${filter === k ? COLORS.terracota : COLORS.borda}`,
-                background: filter === k ? COLORS.terracota : "transparent", color: filter === k ? "#fff" : COLORS.textSec,
-                fontWeight: 600, fontSize: 13.5, cursor: "pointer",
-            } }, l)))),
-        hasCard && (filter === "todas" || (filter === "pagas") === (invoiceStatus === "paga")) && (React.createElement(Card, { style: { borderLeft: `4px solid ${COLORS.dourado}` } },
-            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
-                React.createElement("div", null,
-                    React.createElement("div", { style: { fontWeight: 700, fontSize: 15 } },
-                        "Fatura ",
-                        cardName),
-                    React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, "Gerada automaticamente a partir das compras do cart\u00E3o")),
-                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 14 } },
-                    React.createElement("div", { style: { fontWeight: 700, fontSize: 16 } }, fmt(invoiceForMonth)),
-                    React.createElement(Pill, { tone: invoiceStatus === "paga" ? "good" : "gold" }, invoiceStatus === "paga" ? "Paga" : "Pendente"),
-                    React.createElement(IconButton, { onClick: onToggleInvoice, title: "Marcar como paga" },
-                        React.createElement(Check, { size: 18 })))))),
-        filtered.length === 0 ? (React.createElement(EmptyState, { icon: Receipt, text: "Nenhuma conta nesta vis\u00E3o." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, filtered.map((b) => {
-            const Icon = catInfo(b.category).icon;
+                    " Adicionar despesa"))),
+        React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } }, [["todas", "Todas"], ["pendentes", "Pendentes"], ["vencidas", "Vencidas"], ["pagas", "Pagas"]].map(([k, l]) => chipBtn(k, l, filter, setFilter))),
+        h(ListFilters, { q: q, setQ: setQ, placeholder: "Pesquisar nome, categoria ou valor...", selects: selects, order: order, setOrder: setOrder, shown: filtered.length, total: rows.length, active: active, onClear: clear }),
+        filtered.length === 0 ? (React.createElement(EmptyState, { icon: Receipt, text: rows.length ? "Nenhuma despesa com esses filtros." : "Nenhuma despesa nesta vis\u00E3o." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, filtered.map((b) => {
+            const Icon = b.inv ? CreditCard : catInfo(b.category).icon;
             const tone = b.computed === "paga" ? "good" : b.computed === "vencida" ? "bad" : "neutral";
             return (React.createElement(Card, { key: b.id, style: { padding: "14px 16px" } },
                 React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
                     React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 200 } },
+                        dateChip(effBillDate(b, monthKey)),
                         React.createElement("div", { style: { width: 38, height: 38, borderRadius: 10, background: COLORS.bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 } },
                             React.createElement(Icon, { size: 17, color: COLORS.terracotaDark })),
                         React.createElement("div", null,
                             React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, b.name),
                             React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } },
                                 catInfo(b.category).label,
-                                " \u00B7 Dia ",
-                                b.dueDay,
                                 " \u00B7 ",
-                                b.type === "fixa" ? "Fixa" : "Variável",
+                                b.inv ? "Fatura do m\u00eas" : (b.type === "fixa" ? "Fixa" : "Variável"),
                                 b.payMethod && " · " + (PAY_METHODS[b.payMethod] || b.payMethod),
                                 accountName && b.accountId && accountName(b.accountId) && " · " + accountName(b.accountId),
                                 b.computed === "paga" && b.payDate && " · paga em " + brDateFull(b.payDate),
                                 b.repeatValue && React.createElement("span", { style: { color: COLORS.verdeEscuro, fontWeight: 600 } }, " \u00B7 repete valor")))),
-                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" } },
-                        React.createElement("div", { style: { fontWeight: 700, fontSize: 16 } }, fmt(b.value)),
-                        React.createElement(Pill, { tone: tone }, b.computed === "paga" ? "Paga" : b.computed === "vencida" ? "Vencida" : "Pendente"),
-                        React.createElement(IconButton, { onClick: () => onTogglePaid(b.id), title: "Marcar paga/pendente" },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginLeft: "auto", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "100%" } },
+                        React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: dz(b.value, COLORS.despesa) } }, fmtNeg(b.value)),
+                        React.createElement(Pill, { tone: tone }, b.computed === "cartao" ? "Na fatura" : b.computed === "paga" ? "Paga" : b.computed === "vencida" ? "Vencida" : "Pendente"),
+                        b.computed !== "cartao" && React.createElement(IconButton, { onClick: () => (b.inv ? (b.computed === "paga" ? onUndoInvoice() : onPayInvoice()) : onTogglePaid(b.id)), title: b.inv ? (b.computed === "paga" ? "Desfazer pagamento" : "Pagar fatura") : "Marcar paga/pendente" },
                             React.createElement(Check, { size: 17 })),
-                        React.createElement(IconButton, { onClick: () => onEdit(b), title: "Editar" },
+                        React.createElement(IconButton, { onClick: () => (b.inv ? onPayInvoice() : onEdit(b)), title: b.inv ? "Dados do pagamento" : "Editar" },
                             React.createElement(Pencil, { size: 16 })),
-                        React.createElement(IconButton, { danger: true, onClick: () => onDelete(b.id), title: "Excluir" },
+                        !b.inv && React.createElement(IconButton, { danger: true, onClick: () => onDelete(b.id), title: "Excluir" },
                             React.createElement(Trash2, { size: 16 })))),
                 b.note && React.createElement("div", { style: { marginTop: 8, fontSize: 13, color: COLORS.textSec } }, b.note)));
         })))));
 }
-function BillModal({ complete, accounts, defaultAccount, data, onSave, onClose }) {
-    const [form, setForm] = useState(data || { id: null, name: "", category: "casa", value: "", dueDay: 5, type: "variavel", repeatValue: false, note: "", status: "pendente", payMethod: "", payDate: "", accountId: defaultAccount || "" });
-    return (React.createElement(Modal, { title: data ? "Editar conta" : "Adicionar conta", onClose: onClose },
+const dueVal = (form, mk) => {
+    if (form.dueDate) return form.dueDate;
+    const d = Number(form.dueDay) || 0;
+    if (d <= 0 || !mk) return "";
+    const dim = new Date(Number(mk.slice(0, 4)), Number(mk.slice(5, 7)), 0).getDate();
+    return mk + "-" + String(Math.min(d, dim)).padStart(2, "0");
+};
+function BillModal({ complete, accounts, defaultAccount, data, monthKey, cardOn, onSave, onClose }) {
+    const [form, setForm] = useState(data || { id: null, name: "", category: "casa", value: "", dueDay: 0, type: "variavel", repeatValue: false, note: "", status: "pendente", payMethod: "", payDate: "", accountId: defaultAccount || "" });
+    return (React.createElement(Modal, { title: data ? "Editar despesa" : "Adicionar despesa", onClose: onClose },
         React.createElement(Field, { label: "Nome" },
             React.createElement("input", { style: inputStyle, value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }), placeholder: "Ex: Condom\u00EDnio" })),
         React.createElement(Field, { label: "Categoria" },
             React.createElement(CategorySelect, { value: form.category, onChange: (v) => setForm({ ...form, category: v }) })),
-        React.createElement("div", { className: "mm-grid mm-grid-2", style: { gap: 12 } },
-            React.createElement(Field, { label: "Valor (R$)" },
-                React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }), placeholder: "0,00" })),
-            React.createElement(Field, { label: "Dia do vencimento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.dueDay, onChange: (e) => setForm({ ...form, dueDay: Number(e.target.value) }) }))),
+        React.createElement(Field, { label: "Valor (R$)" },
+            React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }), placeholder: "0,00" })),
+        React.createElement("div", null,
+            React.createElement(Field, { label: "Vencimento (deixe em branco se n\u00E3o tem)" },
+                React.createElement("input", { style: inputStyle, type: "date", value: dueVal(form, monthKey), onChange: (ev) => { const v = ev.target.value; setForm({ ...form, dueDate: v, dueDay: v ? Number(v.slice(8, 10)) : 0 }); } }),
+                dueVal(form, monthKey) && React.createElement("button", { type: "button", onClick: (ev) => { ev.preventDefault(); setForm({ ...form, dueDate: "", dueDay: 0 }); }, style: { border: "none", background: "none", color: COLORS.terracotaDark, fontWeight: 600, fontSize: 13, cursor: "pointer", padding: "8px 0 0" } }, "Sem vencimento"))),
         React.createElement(Field, { label: "Situação" },
             React.createElement("div", { style: { display: "flex", gap: 8 } }, [["pendente", "Pendente"], ["paga", "Paga"]].map(([k, l]) => {
                 const on = (form.status === "paga") === (k === "paga");
@@ -1574,7 +1945,8 @@ function BillModal({ complete, accounts, defaultAccount, data, onSave, onClose }
             React.createElement(Field, { label: "Forma de pagamento" },
                 React.createElement("select", { style: inputStyle, value: form.payMethod || "", onChange: (e) => setForm({ ...form, payMethod: e.target.value }) },
                     React.createElement("option", { value: "" }, "Não definida"),
-                    Object.entries(PAY_METHODS).map(([k, v]) => React.createElement("option", { key: k, value: k }, v)))),
+                    Object.entries(PAY_METHODS).map(([k, v]) => React.createElement("option", { key: k, value: k }, v))),
+                form.payMethod === "credito" && React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 6, lineHeight: 1.45 } }, cardOn ? "Entra na fatura do cart\u00E3o deste m\u00EAs (aba Cart\u00E3o) e \u00E9 paga junto com a fatura. N\u00E3o conta duas vezes." : "Cadastre o cart\u00E3o na aba Cart\u00E3o para somar esta despesa na fatura.")),
             form.status === "paga" ? React.createElement(Field, { label: "Data do pagamento" },
                 React.createElement("input", { style: inputStyle, type: "date", value: form.payDate || "", onChange: (e) => setForm({ ...form, payDate: e.target.value }) })) : null),
         complete ? React.createElement(AccountSelectField, { label: "Paga com a conta", value: form.accountId, accounts: accounts, onChange: (v) => setForm({ ...form, accountId: v }) }) : null,
@@ -1601,7 +1973,7 @@ function BillModal({ complete, accounts, defaultAccount, data, onSave, onClose }
                 React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, "O valor informado aqui ser\u00E1 usado automaticamente nos pr\u00F3ximos meses, sem precisar digitar de novo."))),
         React.createElement(Field, { label: "Observa\u00E7\u00E3o" },
             React.createElement("textarea", { style: { ...inputStyle, minHeight: 70, resize: "vertical" }, value: form.note, onChange: (e) => setForm({ ...form, note: e.target.value }) })),
-        React.createElement(PrimaryButton, { full: true, onClick: () => saveGuard(form, onSave) }, "Salvar conta")));
+        React.createElement(PrimaryButton, { full: true, onClick: () => saveGuard(form, onSave) }, "Salvar despesa")));
 }
 function saveGuard(form, onSave) {
     if (!form.name.trim())
@@ -1609,33 +1981,47 @@ function saveGuard(form, onSave) {
     onSave({ ...form, value: Number(form.value) || 0 });
 }
 /* ---------------------------------- Receitas ---------------------------------- */
-function Receitas({ accountName, month, onAdd, onEdit, onDelete, onToggle }) {
+function Receitas({ isInvest, accountName, month, monthKey, onAdd, onEdit, onDelete, onToggle }) {
+    const [q, setQ] = useState(""), [st, setSt] = useState("todas"), [met, setMet] = useState(""), [acc, setAcc] = useState(""), [order, setOrder] = useState("data");
+    const nq = normTxt(q.trim());
+    const match = (i) => (st === "todas" ? true : st === "recebidas" ? i.status === "recebida" : i.status !== "recebida")
+        && (!met || i.recMethod === met) && (!acc || (acc === "__none" ? !i.accountId : i.accountId === acc))
+        && matchQ(nq, [i.name, i.note, RECEIPT_METHODS[i.recMethod], accountName && i.accountId ? accountName(i.accountId) : "", i.recurring ? "recorrente" : "", isInvest && isInvest(i) ? "investimento" : ""], i.value);
+    const filtered = sortRows(month.incomes.filter(match), order, (i) => dateNum(effIncDate(i, monthKey)), (i) => Number(i.value) || 0, (i) => i.name);
+    const mets = [...new Set(month.incomes.map((i) => i.recMethod).filter(Boolean))].map((k) => [k, RECEIPT_METHODS[k] || k]);
+    const accs = accountName ? [...new Set(month.incomes.map((i) => i.accountId || "__none"))].map((k) => [k, k === "__none" ? "Sem conta definida" : (accountName(k) || "Conta")]) : [];
+    const selects = [{ key: "met", label: "Forma", value: met, onChange: setMet, options: mets }];
+    if (accountName) selects.push({ key: "acc", label: "Conta", value: acc, onChange: setAcc, options: accs });
+    const active = !!(q || met || acc || st !== "todas");
+    const clear = () => { setQ(""); setMet(""); setAcc(""); setSt("todas"); };
     return (React.createElement("div", { className: "mm-grid", style: { gap: 16 } },
         React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 } },
             React.createElement("h2", { style: { ...sectionTitle, margin: 0 } }, "Receitas do m\u00EAs"),
             React.createElement(PrimaryButton, { onClick: onAdd },
                 React.createElement(Plus, { size: 17 }),
                 " Adicionar receita")),
-        month.incomes.length === 0 ? (React.createElement(EmptyState, { icon: Wallet, text: "Nenhuma receita cadastrada neste m\u00EAs." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, month.incomes.map((i) => (React.createElement(Card, { key: i.id, style: { padding: "14px 16px" } },
+        React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } }, [["todas", "Todas"], ["previstas", "Previstas"], ["recebidas", "Recebidas"]].map(([k, l]) => chipBtn(k, l, st, setSt))),
+        h(ListFilters, { q: q, setQ: setQ, placeholder: "Pesquisar nome, forma ou valor...", selects: selects, order: order, setOrder: setOrder, shown: filtered.length, total: month.incomes.length, active: active, onClear: clear }),
+        filtered.length === 0 ? (React.createElement(EmptyState, { icon: Wallet, text: month.incomes.length ? "Nenhuma receita com esses filtros." : "Nenhuma receita cadastrada neste m\u00EAs." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, filtered.map((i) => (React.createElement(Card, { key: i.id, style: { padding: "14px 16px" } },
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
-                React.createElement("div", null,
-                    React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, i.name),
-                    React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } },
-                        "Dia ",
-                        i.day || "—",
-                        " ",
-                        i.recurring ? "· Recorrente" : "",
-                        i.recMethod && " · " + (RECEIPT_METHODS[i.recMethod] || i.recMethod),
-                        accountName && i.accountId && accountName(i.accountId) && " · " + accountName(i.accountId),
-                        i.status === "recebida" && i.recDate && " · recebida em " + brDateFull(i.recDate))),
-                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" } },
-                    React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: COLORS.verdeEscuro } }, fmt(i.value)),
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12 } },
+                    dateChip(effIncDate(i, monthKey)),
+                    React.createElement("div", null,
+                        React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, i.name),
+                        React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } },
+                            i.recurring ? "Recorrente" : "Avulsa",
+                            isInvest && isInvest(i) && " \u00B7 Investimento (fora das Receitas)",
+                            i.recMethod && " · " + (RECEIPT_METHODS[i.recMethod] || i.recMethod),
+                            accountName && i.accountId && accountName(i.accountId) && " · " + accountName(i.accountId),
+                            i.status === "recebida" && i.recDate && " · recebida em " + brDateFull(i.recDate)))),
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "100%" } },
+                    React.createElement("div", { style: { fontWeight: 700, fontSize: 16, color: dz(i.value, isInvest && isInvest(i) ? COLORS.dourado : COLORS.verdeEscuro) } }, fmt(i.value)),
                     React.createElement(Pill, { tone: i.status === "recebida" ? "good" : "neutral" }, i.status === "recebida" ? "Recebida" : "Prevista"),
                     React.createElement(IconButton, { onClick: () => onToggle(i.id), title: "Alternar status" },
                         React.createElement(Check, { size: 17 })),
-                    React.createElement(IconButton, { onClick: () => onEdit(i) },
+                    React.createElement(IconButton, { onClick: () => onEdit(i), title: "Editar" },
                         React.createElement(Pencil, { size: 16 })),
-                    React.createElement(IconButton, { danger: true, onClick: () => onDelete(i.id) },
+                    React.createElement(IconButton, { danger: true, onClick: () => onDelete(i.id), title: "Excluir" },
                         React.createElement(Trash2, { size: 16 })))),
             i.note && React.createElement("div", { style: { marginTop: 8, fontSize: 13, color: COLORS.textSec } }, i.note))))))));
 }
@@ -1648,7 +2034,7 @@ function IncomeModal({ complete, accounts, defaultAccount, data, onSave, onClose
             React.createElement(Field, { label: "Valor (R$)" },
                 React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.value, onChange: (e) => setForm({ ...form, value: e.target.value }) })),
             React.createElement(Field, { label: "Dia previsto" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.day, onChange: (e) => setForm({ ...form, day: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 31, value: form.day, onChange: (n) => setForm({ ...form, day: n }) }))),
         React.createElement(Field, { label: "Situação" },
             React.createElement("div", { style: { display: "flex", gap: 8 } }, [["prevista", "Prevista"], ["recebida", "Recebida"]].map(([k, l]) => {
                 const on = (form.status === "recebida") === (k === "recebida");
@@ -1676,7 +2062,25 @@ function IncomeModal({ complete, accounts, defaultAccount, data, onSave, onClose
                 onSave({ ...form, value: Number(form.value) || 0 }); } }, "Salvar receita")));
 }
 /* ---------------------------------- Cartão ---------------------------------- */
-function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, cardConfig, purchases, monthKey, invoiceForMonth, invoiceStatus, onEditConfig, onAddPurchase, onEditPurchase, onDeletePurchase }) {
+function InvoicePayModal({ complete, accounts, defaultAccount, cardName, monthKey, value, data, onSave, onUndo, onClose }) {
+    const paid = data.status === "paga";
+    const [f, setF] = useState({ payDate: data.payDate || todayStamp(), payMethod: data.payMethod || "", accountId: data.accountId || defaultAccount || "" });
+    return (React.createElement(Modal, { title: paid ? "Pagamento da fatura" : "Pagar fatura", onClose: onClose },
+        React.createElement(Card, { style: { marginBottom: 16, padding: "14px 16px" } },
+            React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, "Fatura ", cardName),
+            React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, monthLabel(monthKey)),
+            React.createElement("div", { style: { fontWeight: 700, fontSize: 24, marginTop: 6, color: dz(value, COLORS.despesa) } }, fmtNeg(value))),
+        React.createElement(Field, { label: "Data do pagamento" },
+            React.createElement("input", { style: inputStyle, type: "date", value: f.payDate, onChange: (e) => setF({ ...f, payDate: e.target.value }) })),
+        React.createElement(Field, { label: "Forma de pagamento" },
+            React.createElement("select", { style: inputStyle, value: f.payMethod, onChange: (e) => setF({ ...f, payMethod: e.target.value }) },
+                React.createElement("option", { value: "" }, "N\u00E3o definida"),
+                Object.entries(PAY_METHODS).map(([k, v]) => React.createElement("option", { key: k, value: k }, v)))),
+        complete && React.createElement(AccountSelectField, { label: "Paga com a conta", value: f.accountId, accounts: accounts, onChange: (id) => setF({ ...f, accountId: id }) }),
+        React.createElement(PrimaryButton, { full: true, onClick: () => onSave({ ...f, payDate: f.payDate || todayStamp() }) }, paid ? "Salvar pagamento" : "Confirmar pagamento"),
+        paid && React.createElement("div", { style: { marginTop: 10 } }, React.createElement(GhostButton, { onClick: onUndo }, "Desfazer pagamento"))));
+}
+function Cartao({ cardBills, onEditBill, complete, accounts, invoiceAccountId, onInvoiceAccount, invoicePay, accountName, onPayInvoice, onUndoInvoice, cardConfig, purchases, monthKey, invoiceForMonth, invoiceStatus, onEditConfig, onAddPurchase, onEditPurchase, onDeletePurchase }) {
     var _a;
     const proximas = useMemo(() => {
         let total = 0;
@@ -1695,7 +2099,6 @@ function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, cardCo
     });
     const hasCard = ((_a = cardConfig.name) === null || _a === void 0 ? void 0 : _a.trim().length) > 0;
     return (React.createElement("div", { className: "mm-grid", style: { gap: 16 } },
-        complete && hasCard ? React.createElement(Card, null, React.createElement(AccountSelectField, { label: "Conta usada para pagar a fatura de " + monthLabel(monthKey), value: invoiceAccountId, accounts: accounts, onChange: onInvoiceAccount }), React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: -6 } }, "Quando a fatura for marcada como paga, o valor sai desta conta.")) : null,
         React.createElement(Card, null,
             React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 } },
                 React.createElement("div", null,
@@ -1711,16 +2114,49 @@ function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, cardCo
                     React.createElement(Pencil, { size: 15 }),
                     " ",
                     hasCard ? "Editar cartão" : "Configurar cartão"))),
+        hasCard && (() => {
+            const st = billStatus({ status: invoiceStatus, dueDay: cardConfig.dueDay }, monthKey);
+            const paid = st === "paga";
+            return React.createElement(Card, { style: { borderLeft: `4px solid ${COLORS.dourado}` } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+                    React.createElement("div", null,
+                        React.createElement("div", { style: { fontSize: 13, color: COLORS.textSec } }, "Fatura de ", monthLabel(monthKey)),
+                        React.createElement("div", { style: { fontWeight: 700, fontSize: 26, color: dz(invoiceForMonth, COLORS.despesa) } }, fmtNeg(invoiceForMonth)),
+                        React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 2 } },
+                            "Vence dia ", cardConfig.dueDay,
+                            paid && invoicePay && invoicePay.payDate && " \u00B7 paga em " + brDateFull(invoicePay.payDate),
+                            paid && invoicePay && invoicePay.payMethod && " \u00B7 " + (PAY_METHODS[invoicePay.payMethod] || ""),
+                            paid && accountName && invoicePay && invoicePay.accountId && accountName(invoicePay.accountId) && " \u00B7 " + accountName(invoicePay.accountId))),
+                    React.createElement(Pill, { tone: paid ? "good" : st === "vencida" ? "bad" : "gold" }, paid ? "Paga" : st === "vencida" ? "Vencida" : "Pendente")),
+                React.createElement("div", { className: "mm-btnrow", style: { marginTop: 14 } },
+                    paid ? React.createElement(GhostButton, { onClick: onPayInvoice }, "Dados do pagamento") : null,
+                    paid ? React.createElement(GhostButton, { onClick: onUndoInvoice }, "Desfazer pagamento")
+                        : React.createElement(PrimaryButton, { onClick: invoiceForMonth > 0 ? onPayInvoice : undefined, style: invoiceForMonth > 0 ? undefined : { opacity: 0.45, cursor: "not-allowed" } }, "Pagar fatura")),
+                React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec, marginTop: 10 } }, "Na aba Despesas a fatura aparece como pendente e, depois de paga, com o valor pago."));
+        })(),
         React.createElement("div", { className: "mm-grid mm-grid-3", style: { gap: 14 } },
-            React.createElement(StatCard, { label: "Fatura do m\u00EAs", value: fmt(invoiceForMonth), color: COLORS.terracotaDark }),
             React.createElement(StatCard, { label: "Pr\u00F3ximas parcelas", value: fmt(proximas), color: COLORS.dourado }),
-            React.createElement(StatCard, { label: "Limite dispon\u00EDvel", value: fmt(disponivel), color: disponivel >= 0 ? COLORS.verdeEscuro : COLORS.alerta })),
+            React.createElement(StatCard, { label: "Limite dispon\u00EDvel", value: fmt(disponivel), color: disponivel >= 0 ? COLORS.verdeEscuro : COLORS.alerta }),
+            React.createElement(StatCard, { label: "Limite total", value: fmt(cardConfig.limit || 0), color: COLORS.text })),
+        !hasCard && React.createElement(EmptyState, { icon: CreditCard, text: "Cadastre seu cart\u00E3o para registrar compras e acompanhar e pagar a fatura." }),
         React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 } },
             React.createElement("h2", { style: { ...sectionTitle, margin: 0 } }, "Compras"),
             React.createElement(PrimaryButton, { onClick: onAddPurchase },
                 React.createElement(Plus, { size: 17 }),
                 " Adicionar compra")),
-        purchases.length === 0 ? (React.createElement(EmptyState, { icon: CreditCard, text: "Nenhuma compra cadastrada." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, purchases.map((p) => {
+        cardBills && cardBills.length > 0 && React.createElement("div", { className: "mm-grid", style: { gap: 10 } },
+            React.createElement("div", { style: { fontSize: 13, color: COLORS.textSec, marginTop: 4 } }, "Lan\u00E7adas na aba Despesas com forma de pagamento Cart\u00E3o de cr\u00E9dito (" + monthLabel(monthKey) + ")"),
+            cardBills.map((b) => { const Ic = catInfo(b.category).icon; return React.createElement(Card, { key: b.id, style: { padding: "14px 16px" } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12 } },
+                        React.createElement("div", { style: { width: 38, height: 38, borderRadius: 10, background: COLORS.bg, display: "flex", alignItems: "center", justifyContent: "center" } }, React.createElement(Ic, { size: 17, color: COLORS.terracotaDark })),
+                        React.createElement("div", null,
+                            React.createElement("div", { style: { fontWeight: 600, fontSize: 15 } }, b.name),
+                            React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, catInfo(b.category).label, " \u00B7 1x \u00B7 da aba Despesas"))),
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" } },
+                        React.createElement("div", { style: { fontWeight: 700, fontSize: 15, color: dz(b.value, COLORS.despesa) } }, fmtNeg(b.value)),
+                        React.createElement(IconButton, { onClick: () => onEditBill(b), title: "Editar" }, React.createElement(Pencil, { size: 16 }))))); })),
+        purchases.length === 0 ? (React.createElement(EmptyState, { icon: CreditCard, text: "Nenhuma compra parcelada cadastrada." })) : (React.createElement("div", { className: "mm-grid", style: { gap: 10 } }, purchases.map((p) => {
             const inst = getInstallment(p, monthKey);
             const Icon = catInfo(p.category).icon;
             let statusLabel = "Concluída";
@@ -1744,7 +2180,7 @@ function Cartao({ complete, accounts, invoiceAccountId, onInvoiceAccount, cardCo
                                 "x"))),
                     React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" } },
                         React.createElement("div", { style: { textAlign: "right" } },
-                            React.createElement("div", { style: { fontWeight: 700, fontSize: 15 } }, fmt(p.totalValue / p.installments)),
+                            React.createElement("div", { style: { fontWeight: 700, fontSize: 15, color: dz(p.totalValue / p.installments, COLORS.despesa) } }, fmtNeg(p.totalValue / p.installments)),
                             React.createElement("div", { style: { fontSize: 12, color: COLORS.textSec } }, statusLabel)),
                         React.createElement(IconButton, { onClick: () => onEditPurchase(p) },
                             React.createElement(Pencil, { size: 16 })),
@@ -1763,12 +2199,12 @@ function CardConfigModal({ data, onSave, onClose }) {
         React.createElement(Field, { label: "Nome do cart\u00E3o" },
             React.createElement("input", { style: inputStyle, value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }), placeholder: "Ex: Nubank" })),
         React.createElement(Field, { label: "Limite (R$)" },
-            React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.limit, onChange: (e) => setForm({ ...form, limit: Number(e.target.value) }) })),
+            React.createElement(IntField, { step: "0.01", value: form.limit, onChange: (n) => setForm({ ...form, limit: n }) })),
         React.createElement("div", { className: "mm-grid mm-grid-2", style: { gap: 12 } },
             React.createElement(Field, { label: "Dia do fechamento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.closingDay, onChange: (e) => setForm({ ...form, closingDay: Number(e.target.value) }) })),
+                React.createElement(IntField, { min: 1, max: 31, value: form.closingDay, onChange: (n) => setForm({ ...form, closingDay: n }) })),
             React.createElement(Field, { label: "Dia do vencimento" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "31", value: form.dueDay, onChange: (e) => setForm({ ...form, dueDay: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 31, value: form.dueDay, onChange: (n) => setForm({ ...form, dueDay: n }) }))),
         React.createElement(PrimaryButton, { full: true, onClick: () => onSave(form) }, "Salvar cart\u00E3o")));
 }
 function PurchaseModal({ data, onSave, onClose }) {
@@ -1780,7 +2216,7 @@ function PurchaseModal({ data, onSave, onClose }) {
             React.createElement(Field, { label: "Valor total (R$)" },
                 React.createElement("input", { style: inputStyle, type: "number", step: "0.01", value: form.totalValue, onChange: (e) => setForm({ ...form, totalValue: e.target.value }) })),
             React.createElement(Field, { label: "Parcelas" },
-                React.createElement("input", { style: inputStyle, type: "number", min: "1", max: "48", value: form.installments, onChange: (e) => setForm({ ...form, installments: Number(e.target.value) }) }))),
+                React.createElement(IntField, { min: 1, max: 48, value: form.installments, onChange: (n) => setForm({ ...form, installments: n }) }))),
         React.createElement(Field, { label: "M\u00EAs da primeira parcela" },
             React.createElement(MonthSelect, { value: form.firstMonth, onChange: (v) => setForm({ ...form, firstMonth: v }) })),
         React.createElement(Field, { label: "Categoria" },
@@ -1807,16 +2243,16 @@ function CategoryModal({ data, onSave, onClose }) {
             })),
         React.createElement(PrimaryButton, { full: true, onClick: () => { if (label.trim() && !dup) onSave({ key: data.key, label: label.trim(), iconKey }); }, style: { opacity: label.trim() && !dup ? 1 : 0.5 } }, data.key ? "Salvar categoria" : "Adicionar categoria")));
 }
-function Planejamento({ onToggleActive, onSaveCategory, onDeleteCategory, month, monthKey, totals, goals, onSaveBudget, onAddGoal, onEditGoal, onDeleteGoal, onContributeGoal }) {
+function Planejamento({ hasCard, onToggleActive, onSaveCategory, onDeleteCategory, month, monthKey, totals, goals, onSaveBudget, onAddGoal, onEditGoal, onDeleteGoal, onContributeGoal }) {
     const spentByCategory = useMemo(() => {
         const map = {};
-        month.bills.forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
+        billsNC(month, hasCard).forEach((b) => { map[b.category] = (map[b.category] || 0) + (Number(b.value) || 0); });
         return map;
     }, [month]);
     const comprometimento = totals.totalReceitas > 0 ? (totals.totalContas / totals.totalReceitas) * 100 : 0;
-    const fixasTotal = month.bills.filter((b) => b.type === "fixa").reduce((s, b) => s + (Number(b.value) || 0), 0);
-    const variaveisTotal = month.bills.filter((b) => b.type === "variavel").reduce((s, b) => s + (Number(b.value) || 0), 0);
-    const contasVencidas = month.bills.filter((b) => billStatus(b, monthKey) === "vencida").length;
+    const fixasTotal = billsNC(month, hasCard).filter((b) => b.type === "fixa").reduce((s, b) => s + (Number(b.value) || 0), 0);
+    const variaveisTotal = billsNC(month, hasCard).filter((b) => b.type === "variavel").reduce((s, b) => s + (Number(b.value) || 0), 0);
+    const contasVencidas = billsNC(month, hasCard).filter((b) => billStatus(b, monthKey) === "vencida").length;
     const [budgetEdit, setBudgetEdit] = useState(null);
     const [catModal, setCatModal] = useState(null);
     const [catDelete, setCatDelete] = useState(null);
@@ -1855,7 +2291,7 @@ function Planejamento({ onToggleActive, onSaveCategory, onDeleteCategory, month,
                     "Categorias desativadas (" + inactiveList.length + ")",
                     React.createElement(ChevronRight, { size: 15, style: { transform: showInactive ? "rotate(90deg)" : "none" } })),
                 showInactive && React.createElement("div", { style: { marginTop: 10, display: "grid", gap: 8 } },
-                    React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, "Não aparecem no orçamento nem ao adicionar contas. Os lançamentos que já usam essas categorias continuam somando nos totais."),
+                    React.createElement("div", { style: { fontSize: 12.5, color: COLORS.textSec } }, "Não aparecem no orçamento nem ao adicionar despesas. Os lançamentos que já usam essas categorias continuam somando nos totais."),
                     inactiveList.map((c) => {
                         const Icon = c.icon;
                         const spent = spentByCategory[c.key] || 0;
@@ -1866,7 +2302,7 @@ function Planejamento({ onToggleActive, onSaveCategory, onDeleteCategory, month,
                     inactiveList.length > 1 && React.createElement("div", { style: { marginTop: 2 } }, React.createElement(GhostButton, { onClick: () => inactiveList.forEach((c) => onToggleActive(c.key)), style: { minHeight: 36, padding: "6px 12px", fontSize: 13.5 } }, "Reativar todas"))))),
         catModal && React.createElement(CategoryModal, { data: catModal, onClose: () => setCatModal(null), onSave: (c) => { onSaveCategory(c); setCatModal(null); } }),
         catDelete && React.createElement(Modal, { title: "Excluir categoria", onClose: () => setCatDelete(null) },
-            React.createElement("p", { style: { marginTop: 0, fontSize: 14.5 } }, "Excluir a categoria ", React.createElement("b", null, catDelete.label), "? As contas e compras que usam essa categoria passam para ", React.createElement("b", null, "Outros"), ". Não dá para desfazer."),
+            React.createElement("p", { style: { marginTop: 0, fontSize: 14.5 } }, "Excluir a categoria ", React.createElement("b", null, catDelete.label), "? As despesas e compras que usam essa categoria passam para ", React.createElement("b", null, "Outros"), ". Não dá para desfazer."),
             React.createElement("div", { style: { display: "flex", gap: 10 } },
                 React.createElement(PrimaryButton, { full: true, onClick: () => { onDeleteCategory(catDelete.key); setCatDelete(null); }, style: { background: COLORS.alerta } }, "Excluir"),
                 React.createElement(GhostButton, { onClick: () => setCatDelete(null) }, "Cancelar"))),
@@ -1880,9 +2316,9 @@ function Planejamento({ onToggleActive, onSaveCategory, onDeleteCategory, month,
             React.createElement("h3", { style: sectionTitle }, "Indicadores"),
             React.createElement("div", { className: "mm-grid mm-grid-5", style: { gap: 12 } },
                 React.createElement(StatCard, { label: "Comprometimento", value: pct(comprometimento), color: comprometimento > 80 ? COLORS.alerta : COLORS.verdeEscuro }),
-                React.createElement(StatCard, { label: "Capacidade de guardar", value: fmt(totals.saldoLivre), color: totals.saldoLivre >= 0 ? COLORS.verdeEscuro : COLORS.alerta }),
-                React.createElement(StatCard, { label: "Contas vencidas", value: String(contasVencidas), color: COLORS.alerta }),
-                React.createElement(StatCard, { label: "Fixas do m\u00EAs", value: fmt(fixasTotal), color: COLORS.terracotaDark }),
+                React.createElement(StatCard, { label: "Capacidade de guardar", value: fmt(totals.saldoLivre), color: totals.saldoLivre >= 0 ? COLORS.terracota : COLORS.alerta }),
+                React.createElement(StatCard, { label: "Despesas vencidas", value: String(contasVencidas), color: COLORS.alerta }),
+                React.createElement(StatCard, { label: "Fixas do m\u00EAs", value: fmtNeg(fixasTotal), color: dz(fixasTotal, COLORS.despesa) }),
                 React.createElement(StatCard, { label: "Vari\u00E1veis do m\u00EAs", value: fmt(variaveisTotal), color: COLORS.dourado })))));
 }
 function GoalCard({ goal: g, onEdit, onDelete, onContribute }) {
@@ -1945,7 +2381,7 @@ function buildCsv(state) {
     const rows = [["Mês", "Tipo", "Nome", "Categoria", "Valor", "Dia", "Situação", "Observação", "Forma de pagamento/recebimento", "Data do pagamento/recebimento", "Conta"]];
     Object.keys(state.months || {}).sort().forEach((mk) => {
         const m = state.months[mk];
-        (m.bills || []).forEach((b) => rows.push([mk, b.type === "fixa" ? "Conta fixa" : "Conta variável", b.name, catInfo(b.category).label, num(b.value), b.dueDay, b.status, b.note, PAY_METHODS[b.payMethod] || "", b.payDate ? brDateFull(b.payDate) : "", accName(b.accountId)]));
+        (m.bills || []).forEach((b) => rows.push([mk, b.type === "fixa" ? "Despesa fixa" : "Despesa variável", b.name, catInfo(b.category).label, num(b.value), b.dueDay, b.status, b.note, PAY_METHODS[b.payMethod] || "", b.payDate ? brDateFull(b.payDate) : "", accName(b.accountId)]));
         (m.incomes || []).forEach((i) => rows.push([mk, "Receita", i.name, "", num(i.value), i.day, i.status, i.note, RECEIPT_METHODS[i.recMethod] || "", i.recDate ? brDateFull(i.recDate) : "", accName(i.accountId)]));
     });
     (state.cardPurchases || []).forEach((p) => rows.push([p.firstMonth, "Compra no cartão", p.description, catInfo(p.category).label, num(p.totalValue), "", `${p.installments}x`, p.note, "", "", ""]));
@@ -2008,7 +2444,7 @@ function FileButton({ accept, onFile, children }) {
             React.createElement("input", { type: "file", accept: accept, style: { display: "none" }, onChange: async (e) => { const f = e.target.files[0]; if (f) { setName(f.name); await onFile(f); } e.target.value = ""; } })),
         React.createElement("span", { style: { fontSize: 13.5, color: COLORS.textSec, overflowWrap: "anywhere", minWidth: 0 } }, name || "Nenhum arquivo escolhido")));
 }
-function Ajustes({ onOpenMode, onSettings, state, monthKey, onRestore, onClearMonth, installEvt, onInstall }) {
+function Ajustes({ onTour, onOpenMode, onSettings, state, monthKey, onRestore, onClearMonth, installEvt, onInstall }) {
     const [importText, setImportText] = useState("");
     const [feedback, setFeedback] = useState(null);
     const standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
@@ -2036,6 +2472,10 @@ function Ajustes({ onOpenMode, onSettings, state, monthKey, onRestore, onClearMo
             React.createElement(GhostButton, { onClick: () => { const ok = onRestore(importText); setFeedback(ok ? "Backup restaurado com sucesso." : "Não foi possível ler este backup."); } },
                 React.createElement(Upload, { size: 17 }), " Restaurar do texto"),
             feedback && React.createElement("div", { style: { marginTop: 10, fontSize: 13.5, color: feedback.includes("sucesso") ? COLORS.verdeEscuro : COLORS.alerta } }, feedback)),
+        React.createElement(Card, null,
+            React.createElement("h3", { style: sectionTitle }, "Tour do app"),
+            React.createElement("div", { style: { fontSize: 13.5, color: COLORS.textSec, lineHeight: 1.55, marginBottom: 12 } }, "Rever o passo a passo de como usar e as novidades desta versão."),
+            React.createElement(GhostButton, { onClick: onTour }, "Ver o tour")),
         !standalone && window.__isLocal && React.createElement(Card, null,
             React.createElement("h3", { style: sectionTitle }, "Usando sem internet"),
             React.createElement("div", { style: { fontSize: 13.5, color: COLORS.textSec, lineHeight: 1.55 } },
